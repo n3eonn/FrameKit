@@ -1,0 +1,511 @@
+//! CPU temperature and power through PawnIO, the signed, scriptable kernel driver that
+//! LibreHardwareMonitor uses (https://pawnio.eu). FrameKit ships no driver of its own.
+//!
+//! PawnIO runs small signed modules; FrameKit uses the official `AMDFamily17` (Zen 1–5,
+//! families 17h–1Ah) and `IntelMSR` modules, which only allow-list read access to the
+//! thermal and RAPL registers used here. Formulas follow LibreHardwareMonitor's
+//! `Amd17Cpu.cs` / `IntelCpu.cs` (and Linux `k10temp`).
+//!
+//! Requirements: the PawnIO driver installed, the two module files present, and an
+//! elevated FrameKit process.
+
+use std::path::PathBuf;
+
+use framekit_core::metrics::Unit;
+use windows::core::HSTRING;
+use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, WAIT_ABANDONED, WAIT_OBJECT_0};
+use windows::Win32::Storage::FileSystem::{CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
+use windows::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
+use windows::Win32::System::IO::DeviceIoControl;
+
+use crate::providers::{Kind, Reading};
+use crate::util::OwnedHandle;
+
+const DEVICE_TYPE: u32 = 41394 << 16;
+const IOCTL_PIO_LOAD_BINARY: u32 = DEVICE_TYPE | (0x821 << 2);
+const IOCTL_PIO_EXECUTE_FN: u32 = DEVICE_TYPE | (0x841 << 2);
+const FN_NAME_LENGTH: usize = 32;
+
+pub const MODULES_RELEASE: &str = "0.2.12";
+pub const MODULES_URL: &str = "https://github.com/namazso/PawnIO.Modules/releases/download/0.2.12/release_0_2_12.zip";
+
+/// One PawnIO executor with one loaded module.
+pub struct PawnIo {
+    dev: OwnedHandle,
+}
+
+unsafe impl Send for PawnIo {}
+
+impl PawnIo {
+    pub fn open(module: &[u8]) -> Result<Self, String> {
+        let path = HSTRING::from(r"\\?\GLOBALROOT\Device\PawnIO");
+        let h = unsafe {
+            CreateFileW(
+                &path,
+                (GENERIC_READ | GENERIC_WRITE).0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                None,
+                OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL,
+                None,
+            )
+        }
+        .map_err(|e| match e.code().0 as u32 {
+            0x80070002 | 0x80070003 => "PawnIO driver is not installed".to_string(),
+            0x80070005 => "PawnIO needs FrameKit to run as administrator".to_string(),
+            _ => format!("PawnIO unavailable: {}", e.message()),
+        })?;
+        let me = Self { dev: OwnedHandle(h) };
+        let mut ret = 0u32;
+        unsafe {
+            DeviceIoControl(
+                me.dev.0,
+                IOCTL_PIO_LOAD_BINARY,
+                Some(module.as_ptr() as *const _),
+                module.len() as u32,
+                None,
+                0,
+                Some(&mut ret),
+                None,
+            )
+        }
+        .map_err(|e| format!("PawnIO rejected the module: {}", e.message()))?;
+        Ok(me)
+    }
+
+    pub fn execute(&self, name: &str, input: &[u64], out_len: usize) -> Result<Vec<u64>, String> {
+        let mut inbuf = vec![0u8; FN_NAME_LENGTH + input.len() * 8];
+        let n = name.len().min(FN_NAME_LENGTH - 1);
+        inbuf[..n].copy_from_slice(&name.as_bytes()[..n]);
+        for (i, v) in input.iter().enumerate() {
+            inbuf[FN_NAME_LENGTH + i * 8..FN_NAME_LENGTH + i * 8 + 8].copy_from_slice(&v.to_le_bytes());
+        }
+        let mut out = vec![0u64; out_len];
+        let mut ret = 0u32;
+        unsafe {
+            DeviceIoControl(
+                self.dev.0,
+                IOCTL_PIO_EXECUTE_FN,
+                Some(inbuf.as_ptr() as *const _),
+                inbuf.len() as u32,
+                Some(out.as_mut_ptr() as *mut _),
+                (out.len() * 8) as u32,
+                Some(&mut ret),
+                None,
+            )
+        }
+        .map_err(|e| format!("{name}: {}", e.message()))?;
+        Ok(out)
+    }
+
+    pub fn read_msr(&self, msr: u32) -> Result<u64, String> {
+        Ok(self.execute("ioctl_read_msr", &[msr as u64], 1)?[0])
+    }
+
+    pub fn read_smn(&self, offset: u32) -> Result<u32, String> {
+        Ok(self.execute("ioctl_read_smn", &[offset as u64], 1)?[0] as u32)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Vendor {
+    Amd { family: u32, model: u32 },
+    Intel,
+    Other,
+}
+
+pub fn cpu_vendor() -> Vendor {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use std::arch::x86_64::__cpuid;
+        let v = __cpuid(0);
+        let mut id = [0u8; 12];
+        id[..4].copy_from_slice(&v.ebx.to_le_bytes());
+        id[4..8].copy_from_slice(&v.edx.to_le_bytes());
+        id[8..].copy_from_slice(&v.ecx.to_le_bytes());
+        let f = __cpuid(1).eax;
+        let base_family = (f >> 8) & 0xF;
+        let family = if base_family == 0xF { base_family + ((f >> 20) & 0xFF) } else { base_family };
+        let model = ((f >> 4) & 0xF) | (((f >> 16) & 0xF) << 4);
+        match &id {
+            b"AuthenticAMD" => Vendor::Amd { family, model },
+            b"GenuineIntel" => Vendor::Intel,
+            _ => Vendor::Other,
+        }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    Vendor::Other
+}
+
+/// Where module files are looked up: next to the executable, then `%APPDATA%\FrameKit\pawnio`.
+pub fn module_dirs() -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    if let Some(d) = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("pawnio"))) {
+        v.push(d);
+    }
+    v.push(crate::util::app_dir().join("pawnio"));
+    v
+}
+
+fn find_module(name: &str) -> Option<Vec<u8>> {
+    for d in module_dirs() {
+        // Release zips nest files in folders; search one level deep as well.
+        let direct = d.join(name);
+        if let Ok(b) = std::fs::read(&direct) {
+            return Some(b);
+        }
+        if let Ok(rd) = std::fs::read_dir(&d) {
+            for e in rd.flatten() {
+                if e.path().is_dir() {
+                    if let Ok(b) = std::fs::read(e.path().join(name)) {
+                        return Some(b);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+pub fn driver_installed() -> bool {
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+    let key = HSTRING::from(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO");
+    let val = HSTRING::from("DisplayVersion");
+    let mut buf = [0u16; 64];
+    let mut size = (buf.len() * 2) as u32;
+    unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            &key,
+            &val,
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr() as *mut _),
+            Some(&mut size),
+        )
+    }
+    .is_ok()
+}
+
+/// RAII lock of the system-wide PCI config mutex shared with other monitoring tools.
+struct PciLock(Option<windows::Win32::Foundation::HANDLE>);
+
+impl PciLock {
+    fn acquire() -> Self {
+        unsafe {
+            let Ok(m) = CreateMutexW(None, false, &HSTRING::from(r"Global\Access_PCI")) else {
+                return Self(None);
+            };
+            let r = WaitForSingleObject(m, 10);
+            if r == WAIT_OBJECT_0 || r == WAIT_ABANDONED {
+                Self(Some(m))
+            } else {
+                let _ = windows::Win32::Foundation::CloseHandle(m);
+                Self(None)
+            }
+        }
+    }
+
+    fn held(&self) -> bool {
+        self.0.is_some()
+    }
+}
+
+impl Drop for PciLock {
+    fn drop(&mut self) {
+        if let Some(m) = self.0 {
+            unsafe {
+                let _ = ReleaseMutex(m);
+                let _ = windows::Win32::Foundation::CloseHandle(m);
+            }
+        }
+    }
+}
+
+// AMD Zen (families 17h–1Ah).
+const F17H_M01H_THM_TCON_CUR_TMP: u32 = 0x0005_9800;
+const F17H_M70H_CCD1_TEMP: u32 = 0x0005_9954;
+const F17H_M61H_CCD1_TEMP: u32 = 0x0005_9B08;
+const F1AH_M00H_CCD1_TEMP: u32 = 0x0005_99F0;
+const F17H_CCD_TEMP_VALID: u32 = 0x800;
+const F17H_TEMP_RANGE_SEL_MASK: u32 = 0x80000;
+const F17H_TEMP_TJ_SEL_MASK: u32 = 0x30000;
+const AMD_MSR_PWR_UNIT: u32 = 0xC001_0299;
+const AMD_MSR_PKG_ENERGY_STAT: u32 = 0xC001_029B;
+
+// Intel.
+const IA32_PACKAGE_THERM_STATUS: u32 = 0x1B1;
+const IA32_TEMPERATURE_TARGET: u32 = 0x1A2;
+const MSR_RAPL_POWER_UNIT: u32 = 0x606;
+const MSR_PKG_ENERGY_STATUS: u32 = 0x611;
+
+/// Converts the Zen THM_TCON_CUR_TMP register to °C (CUR_TEMP in bits 31:21, 0.125 °C
+/// steps, −49 °C when the range-select flag is set).
+pub fn zen_tctl(raw: u32) -> f64 {
+    let offset_flag = raw & F17H_TEMP_RANGE_SEL_MASK != 0 || raw & F17H_TEMP_TJ_SEL_MASK == F17H_TEMP_TJ_SEL_MASK;
+    let t = (raw >> 21) as f64 * 0.125;
+    if offset_flag {
+        t - 49.0
+    } else {
+        t
+    }
+}
+
+/// Tctl → Tdie offset for the few models that report an inflated Tctl (k10temp table).
+pub fn zen_tctl_offset(cpu_name: &str) -> f64 {
+    if ["1600X", "1700X", "1800X"].iter().any(|m| cpu_name.contains(m)) {
+        -20.0
+    } else if cpu_name.contains("Threadripper 19") || cpu_name.contains("Threadripper 29") {
+        -27.0
+    } else if cpu_name.contains("2700X") {
+        -10.0
+    } else {
+        0.0
+    }
+}
+
+/// Converts a CCD temperature register to °C, `None` when the CCD is absent.
+pub fn zen_ccd(raw: u32, turin: bool) -> Option<f64> {
+    let present = if turin { raw & F17H_CCD_TEMP_VALID != 0 } else { raw & 0xFFF > 0 };
+    let t = (raw & 0xFFF) as f64 * 0.125 - 305.0;
+    (present && t < 125.0).then_some(t)
+}
+
+pub struct CpuSensors {
+    io: PawnIo,
+    vendor: Vendor,
+    cpu_name: String,
+    energy_unit: f64,
+    last_energy: Option<(f64, u32)>,
+    tjmax: f64,
+    ccd: Option<(u32, usize, bool)>,
+}
+
+impl CpuSensors {
+    /// Opens PawnIO with the right module for this CPU.
+    pub fn new(cpu_name: &str) -> Result<Self, String> {
+        if !driver_installed() {
+            return Err("PawnIO driver is not installed".into());
+        }
+        let vendor = cpu_vendor();
+        let module = match vendor {
+            Vendor::Amd { family, .. } if (0x17..=0x1A).contains(&family) => "AMDFamily17.bin",
+            Vendor::Amd { family, .. } => return Err(format!("AMD family {family:X}h is not supported (Zen or newer required)")),
+            Vendor::Intel => "IntelMSR.bin",
+            Vendor::Other => return Err("Unsupported CPU vendor".into()),
+        };
+        let blob = find_module(module).ok_or_else(|| format!("PawnIO module {module} is missing"))?;
+        let io = PawnIo::open(&blob)?;
+        let mut s = Self {
+            io,
+            vendor,
+            cpu_name: cpu_name.to_string(),
+            energy_unit: 0.0,
+            last_energy: None,
+            tjmax: 100.0,
+            ccd: None,
+        };
+        match vendor {
+            Vendor::Amd { family, model } => {
+                let pu = s.io.read_msr(AMD_MSR_PWR_UNIT)? as u32;
+                s.energy_unit = 0.5f64.powi(((pu >> 8) & 0x1F) as i32);
+                let turin = family == 0x1A && model <= 0x2F;
+                s.ccd = if turin {
+                    Some((F1AH_M00H_CCD1_TEMP, 16, true))
+                } else if matches!(model, 0x61 | 0x44) {
+                    Some((F17H_M61H_CCD1_TEMP, 8, false))
+                } else if matches!(model, 0x31 | 0x71 | 0x21) {
+                    Some((F17H_M70H_CCD1_TEMP, 8, false))
+                } else {
+                    None
+                };
+            }
+            Vendor::Intel => {
+                let pu = s.io.read_msr(MSR_RAPL_POWER_UNIT)? as u32;
+                s.energy_unit = 1.0 / (1u64 << ((pu >> 8) & 0x1F)) as f64;
+                if let Ok(t) = s.io.read_msr(IA32_TEMPERATURE_TARGET) {
+                    let v = ((t >> 16) & 0xFF) as f64;
+                    if v > 0.0 {
+                        s.tjmax = v;
+                    }
+                }
+            }
+            Vendor::Other => {}
+        }
+        Ok(s)
+    }
+
+    pub fn poll(&mut self, now: f64, out: &mut Vec<Reading>) -> Result<(), String> {
+        let dev = self.cpu_name.clone();
+        let mut push = |label: &str, id: &str, kind: Kind, unit: Unit, value: f64| {
+            out.push(Reading {
+                id: format!("hw.pawnio.{id}"),
+                label: label.to_string(),
+                device: dev.clone(),
+                kind,
+                unit,
+                value,
+                source: "PawnIO",
+            });
+        };
+        match self.vendor {
+            Vendor::Amd { .. } => {
+                let lock = PciLock::acquire();
+                if lock.held() {
+                    let raw = self.io.read_smn(F17H_M01H_THM_TCON_CUR_TMP)?;
+                    let t = zen_tctl(raw);
+                    let off = zen_tctl_offset(&self.cpu_name);
+                    if off < 0.0 {
+                        push("CPU (Tctl)", "tctl", Kind::Temp, Unit::Celsius, t);
+                        push("Core (Tctl/Tdie)", "tdie", Kind::Temp, Unit::Celsius, t + off);
+                    } else {
+                        push("Core (Tctl/Tdie)", "tctl", Kind::Temp, Unit::Celsius, t);
+                    }
+                    if let Some((base, n, turin)) = self.ccd {
+                        let mut temps = Vec::new();
+                        for i in 0..n {
+                            if let Ok(raw) = self.io.read_smn(base + i as u32 * 4) {
+                                if let Some(c) = zen_ccd(raw, turin) {
+                                    push(&format!("CCD{} (Tdie)", i + 1), &format!("ccd{}", i + 1), Kind::Temp, Unit::Celsius, c);
+                                    temps.push(c);
+                                }
+                            }
+                        }
+                        if temps.len() > 1 {
+                            push(
+                                "CCDs Max (Tdie)",
+                                "ccdmax",
+                                Kind::Temp,
+                                Unit::Celsius,
+                                temps.iter().copied().fold(f64::MIN, f64::max),
+                            );
+                        }
+                    }
+                }
+                drop(lock);
+                let e = self.io.read_msr(AMD_MSR_PKG_ENERGY_STAT)? as u32;
+                if let Some(w) = self.power(now, e) {
+                    push("Package", "power", Kind::Power, Unit::Watts, w);
+                }
+            }
+            Vendor::Intel => {
+                let st = self.io.read_msr(IA32_PACKAGE_THERM_STATUS)? as u32;
+                if st & 0x8000_0000 != 0 {
+                    let delta = ((st & 0x007F_0000) >> 16) as f64;
+                    push("CPU Package", "package", Kind::Temp, Unit::Celsius, self.tjmax - delta);
+                }
+                let e = self.io.read_msr(MSR_PKG_ENERGY_STATUS)? as u32;
+                if let Some(w) = self.power(now, e) {
+                    push("CPU Package Power", "power", Kind::Power, Unit::Watts, w);
+                }
+            }
+            Vendor::Other => {}
+        }
+        Ok(())
+    }
+
+    fn power(&mut self, now: f64, energy: u32) -> Option<f64> {
+        let prev = self.last_energy.replace((now, energy));
+        let (t0, e0) = prev?;
+        let dt = now - t0;
+        if dt < 0.01 {
+            return None;
+        }
+        let delta = energy.wrapping_sub(e0) as f64;
+        let w = self.energy_unit * delta / dt;
+        (w.is_finite() && (0.0..2000.0).contains(&w)).then_some(w)
+    }
+}
+
+/// Downloads the official signed PawnIO modules (LGPL-2.1) into `%APPDATA%\FrameKit\pawnio`
+/// using the curl.exe and tar.exe that ship with Windows. Called only from an explicit
+/// user action in Settings.
+pub fn download_modules() -> Result<PathBuf, String> {
+    use std::os::windows::process::CommandExt;
+    let dir = crate::util::app_dir().join("pawnio");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let zip = dir.join(format!("PawnIO.Modules-{MODULES_RELEASE}.zip"));
+    let ok = std::process::Command::new("curl.exe")
+        .args(["-L", "--fail", "--silent", "--show-error", "-o"])
+        .arg(&zip)
+        .arg(MODULES_URL)
+        .creation_flags(0x0800_0000)
+        .output()
+        .map_err(|e| format!("curl.exe: {e}"))?;
+    if !ok.status.success() {
+        return Err(format!("Download failed: {}", String::from_utf8_lossy(&ok.stderr).trim()));
+    }
+    let ok = std::process::Command::new("tar.exe")
+        .arg("-xf")
+        .arg(&zip)
+        .arg("-C")
+        .arg(&dir)
+        .creation_flags(0x0800_0000)
+        .output()
+        .map_err(|e| format!("tar.exe: {e}"))?;
+    if !ok.status.success() {
+        return Err(format!("Extracting failed: {}", String::from_utf8_lossy(&ok.stderr).trim()));
+    }
+    let _ = std::fs::remove_file(&zip);
+    // Keep only the modules FrameKit loads (and the license).
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.ends_with(".bin") && name != "AMDFamily17.bin" && name != "IntelMSR.bin" {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+    if find_module("AMDFamily17.bin").is_none() && find_module("IntelMSR.bin").is_none() {
+        return Err("The download did not contain the expected modules".into());
+    }
+    Ok(dir)
+}
+
+pub fn modules_present() -> bool {
+    find_module("AMDFamily17.bin").is_some() || find_module("IntelMSR.bin").is_some()
+}
+
+/// Opens a console running `winget install namazso.PawnIO` so the user sees and confirms
+/// the installation (the PawnIO installer asks for administrator rights itself).
+pub fn start_driver_install() -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    std::process::Command::new("cmd.exe")
+        .args(["/c", "winget install --id namazso.PawnIO --exact & pause"])
+        .creation_flags(0x0000_0010) // CREATE_NEW_CONSOLE
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Could not start winget: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zen_conversions() {
+        // 70 °C without offset: 70 / 0.125 = 560 -> bits 31:21.
+        assert_eq!(zen_tctl(560 << 21), 70.0);
+        // Range-select set: reported value minus 49.
+        assert_eq!(zen_tctl((560 << 21) | F17H_TEMP_RANGE_SEL_MASK), 21.0);
+        assert_eq!(zen_tctl((560 << 21) | F17H_TEMP_TJ_SEL_MASK), 21.0);
+        // CCD: raw*0.125 - 305 -> 60 °C = 2920.
+        assert_eq!(zen_ccd(2920, false), Some(60.0));
+        assert_eq!(zen_ccd(0, false), None);
+        assert_eq!(zen_ccd(0x368, true), None, "Turin needs the valid bit (bit 11)");
+        assert_eq!(zen_ccd(2920, true), Some(60.0)); // 0xB68: valid bit set, same as k10temp (raw & 0x7FF) * 0.125 - 49
+        assert_eq!(zen_tctl_offset("AMD Ryzen 7 1700X Eight-Core Processor"), -20.0);
+        assert_eq!(zen_tctl_offset("AMD Ryzen 7 9800X3D 8-Core Processor"), 0.0);
+    }
+
+    #[test]
+    fn ioctl_codes_match_pawnio() {
+        assert_eq!(IOCTL_PIO_LOAD_BINARY, 0xA1B2_2084);
+        assert_eq!(IOCTL_PIO_EXECUTE_FN, 0xA1B2_2104);
+    }
+
+    #[test]
+    fn detects_this_cpu() {
+        assert_ne!(cpu_vendor(), Vendor::Other);
+    }
+}

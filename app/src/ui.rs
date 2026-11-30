@@ -1,0 +1,334 @@
+//! Small, consistent controls used across the editor.
+
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+
+use crate::editor::Editor;
+use crate::theme::{Pal, MONO};
+
+pub fn icon(path: &str, size: f32, color: Hsla) -> Svg {
+    svg()
+        .path(SharedString::from(format!("icons/{path}.svg")))
+        .size(px(size))
+        .flex_none()
+        .text_color(color)
+}
+
+/// Square icon button with tooltip.
+pub fn icon_btn(
+    id: impl Into<ElementId>,
+    name: &str,
+    p: Pal,
+    active: bool,
+    tip: &'static str,
+    cx: &mut Context<Editor>,
+    f: impl Fn(&mut Editor, &mut Window, &mut Context<Editor>) + 'static,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(26.))
+        .rounded(px(4.))
+        .cursor_pointer()
+        .when(active, |d| d.bg(p.accent_soft))
+        .hover(|s| s.bg(p.hover))
+        .child(icon(name, 15., if active { p.accent } else { p.muted }))
+        .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| f(this, window, cx)))
+}
+
+/// Text button. `primary` uses the accent color.
+pub fn button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    p: Pal,
+    primary: bool,
+    cx: &mut Context<Editor>,
+    f: impl Fn(&mut Editor, &mut Window, &mut Context<Editor>) + 'static,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .h(px(26.))
+        .px(px(10.))
+        .rounded(px(4.))
+        .text_size(px(12.))
+        .cursor_pointer()
+        .when(primary, |d| d.bg(p.accent).text_color(p.accent_text).hover(|s| s.opacity(0.9)))
+        .when(!primary, |d| {
+            d.bg(p.raised).border_1().border_color(p.border).text_color(p.text).hover(|s| s.bg(p.hover))
+        })
+        .child(label.into())
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| f(this, window, cx)))
+}
+
+/// Segmented control: one option active.
+pub fn segmented<T: Clone + PartialEq + 'static>(
+    id: &str,
+    options: Vec<(T, SharedString)>,
+    current: &T,
+    p: Pal,
+    cx: &mut Context<Editor>,
+    f: impl Fn(&mut Editor, T, &mut Window, &mut Context<Editor>) + 'static,
+) -> Div {
+    let f = std::rc::Rc::new(f);
+    div()
+        .flex()
+        .flex_1()
+        .h(px(24.))
+        .p(px(2.))
+        .gap(px(2.))
+        .rounded(px(4.))
+        .bg(p.bg)
+        .border_1()
+        .border_color(p.border)
+        .children(options.into_iter().enumerate().map(|(i, (v, label))| {
+            let active = &v == current;
+            let f = f.clone();
+            div()
+                .id(SharedString::from(format!("{id}-{i}")))
+                .flex()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .rounded(px(3.))
+                .text_size(px(11.))
+                .cursor_pointer()
+                .when(active, |d| d.bg(p.raised).text_color(p.text))
+                .when(!active, |d| d.text_color(p.muted).hover(|s| s.text_color(p.text)))
+                .child(label)
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| f(this, v.clone(), window, cx)))
+        }))
+}
+
+pub fn toggle(
+    id: impl Into<ElementId>,
+    on: bool,
+    p: Pal,
+    cx: &mut Context<Editor>,
+    f: impl Fn(&mut Editor, bool, &mut Window, &mut Context<Editor>) + 'static,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .w(px(28.))
+        .h(px(16.))
+        .rounded(px(8.))
+        .p(px(2.))
+        .cursor_pointer()
+        .bg(if on { p.accent } else { p.border_strong })
+        .child(
+            div()
+                .size(px(12.))
+                .rounded(px(6.))
+                .bg(if on { p.accent_text } else { p.muted })
+                .when(on, |d| d.ml(px(12.))),
+        )
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| f(this, !on, window, cx)))
+}
+
+/// Compact bordered text field around a gpui-component input.
+pub fn field(state: &Entity<InputState>, p: Pal, mono: bool) -> Div {
+    div()
+        .flex()
+        .flex_1()
+        .min_w(px(0.))
+        .items_center()
+        .h(px(24.))
+        .px(px(6.))
+        .rounded(px(4.))
+        .bg(p.bg)
+        .border_1()
+        .border_color(p.border)
+        .text_size(px(12.))
+        .when(mono, |d| d.font_family(MONO))
+        .child(Input::new(state).appearance(false))
+}
+
+/// A field with a short leading label (X, Y, W, H...).
+pub fn labeled_field(label: &'static str, state: &Entity<InputState>, p: Pal) -> Div {
+    div()
+        .flex()
+        .flex_1()
+        .min_w(px(0.))
+        .items_center()
+        .h(px(24.))
+        .pl(px(6.))
+        .pr(px(4.))
+        .gap(px(4.))
+        .rounded(px(4.))
+        .bg(p.bg)
+        .border_1()
+        .border_color(p.border)
+        .text_size(px(12.))
+        .font_family(MONO)
+        .child(div().flex_none().text_color(p.dim).text_size(px(10.)).child(label))
+        .child(div().flex_1().min_w(px(0.)).child(Input::new(state).appearance(false)))
+}
+
+/// Dropdown-looking button that opens a popover.
+pub fn dropdown(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    p: Pal,
+    cx: &mut Context<Editor>,
+    f: impl Fn(&mut Editor, Point<Pixels>, &mut Window, &mut Context<Editor>) + 'static,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_1()
+        .min_w(px(0.))
+        .items_center()
+        .justify_between()
+        .gap(px(4.))
+        .h(px(24.))
+        .px(px(6.))
+        .rounded(px(4.))
+        .bg(p.bg)
+        .border_1()
+        .border_color(p.border)
+        .text_size(px(12.))
+        .cursor_pointer()
+        .hover(|s| s.border_color(p.border_strong))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(label.into()),
+        )
+        .child(icon("chevron-down", 12., p.dim))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                f(this, point(ev.position.x, ev.position.y + px(14.)), window, cx)
+            }),
+        )
+}
+
+pub fn swatch(
+    id: impl Into<ElementId>,
+    color: Option<framekit_core::Color>,
+    p: Pal,
+    cx: &mut Context<Editor>,
+    f: impl Fn(&mut Editor, Point<Pixels>, &mut Window, &mut Context<Editor>) + 'static,
+) -> Stateful<Div> {
+    let inner = match color {
+        Some(c) => div().size_full().rounded(px(3.)).bg(crate::theme::hsla(c)),
+        None => div()
+            .size_full()
+            .rounded(px(3.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(icon("x", 10., p.dim)),
+    };
+    div()
+        .id(id)
+        .flex_none()
+        .size(px(24.))
+        .p(px(3.))
+        .rounded(px(4.))
+        .bg(p.bg)
+        .border_1()
+        .border_color(p.border)
+        .cursor_pointer()
+        .hover(|s| s.border_color(p.border_strong))
+        .child(inner)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                f(this, ev.position, window, cx)
+            }),
+        )
+}
+
+pub fn section(title: &'static str, p: Pal) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .px(px(12.))
+        .py(px(10.))
+        .border_b_1()
+        .border_color(p.border)
+        .child(div().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(title))
+}
+
+pub fn row(label: &'static str, p: Pal) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .min_h(px(24.))
+        .child(div().w(px(64.)).flex_none().text_size(px(11.)).text_color(p.dim).child(label))
+}
+
+pub fn hstack() -> Div {
+    div().flex().items_center().gap(px(6.))
+}
+
+/// Status pill (Live / N/A / Needs admin ...).
+pub fn pill(text: impl Into<SharedString>, color: Hsla) -> Div {
+    div()
+        .flex_none()
+        .px(px(5.))
+        .py(px(1.))
+        .rounded(px(3.))
+        .text_size(px(10.))
+        .bg(color.opacity(0.14))
+        .text_color(color)
+        .child(text.into())
+}
+
+pub fn menu_item(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    p: Pal,
+    active: bool,
+    cx: &mut Context<Editor>,
+    f: impl Fn(&mut Editor, &mut Window, &mut Context<Editor>) + 'static,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .h(px(26.))
+        .px(px(8.))
+        .rounded(px(4.))
+        .text_size(px(12.))
+        .cursor_pointer()
+        .text_color(if active { p.accent } else { p.text })
+        .hover(|s| s.bg(p.hover))
+        .child(label.into())
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| f(this, window, cx)))
+}
+
+pub fn menu_sep(p: Pal) -> Div {
+    div().h(px(1.)).my(px(4.)).bg(p.border)
+}
+
+pub fn panel(p: Pal) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .p(px(4.))
+        .rounded(px(6.))
+        .bg(p.raised)
+        .border_1()
+        .border_color(p.border_strong)
+        .shadow_lg()
+        .text_color(p.text)
+}

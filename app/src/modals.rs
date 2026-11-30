@@ -1,0 +1,578 @@
+//! Settings and the sensor browser.
+
+use framekit_core::metrics::{Availability, Category};
+use framekit_core::profile::{Hotkey, VisibilityMode};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+
+use crate::editor::{ColorField, Editor, Modal, PopKind, Popover};
+use crate::theme::{hsla, Pal, MONO};
+use crate::ui::*;
+
+pub fn record_hotkey(e: &mut Editor, k: &Keystroke, cx: &mut Context<Editor>) {
+    let key = k.key.as_str();
+    if key == "escape" {
+        e.recording_hotkey = false;
+        cx.notify();
+        return;
+    }
+    let vk = match key {
+        f if f.len() >= 2 && f.starts_with('f') && f[1..].parse::<u32>().is_ok_and(|n| (1..=24).contains(&n)) => 0x6F + f[1..].parse::<u32>().unwrap_or(1),
+        "insert" => 0x2D,
+        "delete" => 0x2E,
+        "home" => 0x24,
+        "end" => 0x23,
+        "pageup" => 0x21,
+        "pagedown" => 0x22,
+        "`" => 0xC0,
+        s if s.len() == 1 && s.chars().all(|c| c.is_ascii_alphanumeric()) => s.to_ascii_uppercase().chars().next().map(|c| c as u32).unwrap_or(0),
+        _ => return, // modifier alone or unsupported key: keep waiting
+    };
+    let mut mods = 0;
+    if k.modifiers.alt {
+        mods |= 1;
+    }
+    if k.modifiers.control {
+        mods |= 2;
+    }
+    if k.modifiers.shift {
+        mods |= 4;
+    }
+    let is_fkey = (0x70..=0x87).contains(&vk);
+    if mods == 0 && !is_fkey {
+        e.notify_error("Use a modifier (Ctrl/Alt/Shift) with letter and number keys.");
+        return;
+    }
+    e.settings.toggle_hotkey = Hotkey { modifiers: mods, vk };
+    e.recording_hotkey = false;
+    e.settings_changed(cx);
+}
+
+impl Editor {
+    /// Restarts FrameKit elevated (UAC prompt), keeping the current state on disk.
+    pub fn restart_as_admin(&mut self, cx: &mut Context<Self>) {
+        self.flush_profile();
+        self.flush_settings();
+        match framekit_native::elevation::relaunch_elevated("--elevated-restart") {
+            Ok(()) => {
+                self.shared.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+                cx.quit();
+            }
+            Err(err) => self.notify_error(err),
+        }
+    }
+}
+
+impl Editor {
+    pub fn render_modal(&mut self, p: Pal, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let m = self.modal?;
+        let (title, body, width) = match m {
+            Modal::Settings => ("Settings", self.settings_body(p, cx), 560.),
+            Modal::Sensors => ("Sensor browser", self.sensors_body(p, window, cx), 900.),
+        };
+        Some(
+            div()
+                .id("modal-backdrop")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(black().opacity(0.45))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|e, _: &MouseDownEvent, _, cx| {
+                        e.modal = None;
+                        e.recording_hotkey = false;
+                        cx.notify();
+                    }),
+                )
+                .child(
+                    div()
+                        .id("modal")
+                        .occlude()
+                        .flex()
+                        .flex_col()
+                        .w(px(width))
+                        .max_h(relative(0.86))
+                        .rounded(px(8.))
+                        .bg(p.panel)
+                        .border_1()
+                        .border_color(p.border_strong)
+                        .shadow_lg()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(
+                            hstack()
+                                .px(px(14.))
+                                .h(px(42.))
+                                .border_b_1()
+                                .border_color(p.border)
+                                .child(div().flex_1().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(title))
+                                .child(icon_btn("modal-close", "x", p, false, "Close (Esc)", cx, |e, _, cx| {
+                                    e.modal = None;
+                                    e.recording_hotkey = false;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(div().id("modal-body").flex_1().overflow_y_scroll().child(body)),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn settings_body(&mut self, p: Pal, cx: &mut Context<Self>) -> AnyElement {
+        let s = self.settings.clone();
+        let cs = self.shared.collector_status.read().clone();
+        let st = self.shared.status.read().clone();
+        let tel_cpu = self.shared.telemetry.read().values.get("framekit.cpu.core").copied();
+        let tel_mem = self.shared.telemetry.read().values.get("framekit.mem").copied();
+        let frames = cs.frames.clone();
+        let mut col = div().flex().flex_col();
+
+        // Frame capture / permissions
+        let (ftext, fcolor, fneeds) = match &frames {
+            Some(Availability::Available) => ("Frame capture running (ETW)".to_string(), p.accent, false),
+            Some(Availability::NeedsElevation(r)) => (r.clone(), p.warn, true),
+            Some(a) => (a.reason().to_string(), p.danger, false),
+            None => ("Starting…".into(), p.dim, false),
+        };
+        let task = self.elevated_task;
+        let can_task = framekit_native::util::can_elevate_as_self() && !framekit_native::util::running_as_other_user();
+        col = col.child(
+            section("Administrator rights", p)
+                .child(div().text_size(px(12.)).text_color(fcolor).child(ftext))
+                .when(fneeds || !cs.elevated, |d| {
+                    d.child(button("elevate", "Restart as administrator", p, true, cx, |e, _, cx| e.restart_as_admin(cx)))
+                })
+                .child(
+                    row("At start", p)
+                        .child(toggle("s-admin", s.run_as_admin, p, cx, |e, on, _, cx| {
+                            e.settings.run_as_admin = on;
+                            e.settings_changed(cx);
+                        }))
+                        .child(div().text_size(px(11.)).text_color(p.dim).child("Ask for administrator rights when FrameKit starts")),
+                )
+                .when(can_task, |d| {
+                    d                .child(
+                    row("No prompt", p)
+                        .child(toggle("s-task", task, p, cx, |e, on, _, cx| {
+                            let r = if on { framekit_native::elevation::create_task() } else { framekit_native::elevation::delete_task() };
+                            match r {
+                                Ok(()) => {
+                                    e.elevated_task = on;
+                                    e.notify(if on { "FrameKit now starts elevated without a UAC prompt." } else { "Removed the elevated start task." });
+                                }
+                                Err(err) => e.notify_error(err),
+                            }
+                            cx.notify();
+                        }))
+                        .child(div().text_size(px(11.)).text_color(p.dim).child("Start elevated through a scheduled task (one UAC prompt now, none later)")),
+                    )
+                })
+                .when(!can_task, |d| {
+                    d.child(div().text_size(px(10.)).text_color(p.dim).child(
+                        "Your Windows account is a standard account and elevates with another account's password, so FrameKit asks once per start. Your profiles and settings stay in your own folder.",
+                    ))
+                })
+                .child(div().text_size(px(10.)).text_color(p.dim).child(format!("Running elevated: {}. FPS and frametimes come from DXGI/D3D9/DxgKrnl present events, the same data PresentMon uses. Nothing is injected into games.", if cs.elevated { "yes" } else { "no" }))),
+        );
+
+        // Overlay
+        col = col.child(
+            section("Overlay", p)
+                .child(row("Show", p).child(segmented(
+                    "vis",
+                    vec![
+                        (VisibilityMode::TargetFocused, "When game is focused".into()),
+                        (VisibilityMode::Always, "Always".into()),
+                    ],
+                    &s.visibility,
+                    p,
+                    cx,
+                    |e, v, _, cx| {
+                        e.settings.visibility = v;
+                        e.settings_changed(cx);
+                    },
+                )))
+                .child(row("Refresh", p).child(segmented(
+                    "hz",
+                    vec![(10u32, "10 Hz".into()), (30, "30 Hz".into()), (60, "60 Hz".into()), (120, "120 Hz".into())],
+                    &s.overlay_hz,
+                    p,
+                    cx,
+                    |e, v, _, cx| {
+                        e.settings.overlay_hz = v;
+                        e.settings_changed(cx);
+                    },
+                )))
+                .child(
+                    row("Hotkey", p)
+                        .child(button(
+                            "hotkey",
+                            if self.recording_hotkey {
+                                "Press a key combination…".to_string()
+                            } else {
+                                s.toggle_hotkey.label()
+                            },
+                            p,
+                            self.recording_hotkey,
+                            cx,
+                            |e, w, cx| {
+                                e.recording_hotkey = true;
+                                w.focus(&e.focus, cx);
+                                cx.notify();
+                            },
+                        ))
+                        .child(div().text_size(px(10.)).text_color(p.dim).child("Show/hide in game")),
+                )
+                .when_some(st.hotkey_error.clone(), |d, err| {
+                    d.child(div().text_size(px(11.)).text_color(p.warn).child(err))
+                })
+                .child(
+                    row("Auto-detect", p)
+                        .child(toggle("s-auto", s.auto_detect_games, p, cx, |e, on, _, cx| {
+                            e.settings.auto_detect_games = on;
+                            e.settings_changed(cx);
+                        }))
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(p.dim)
+                                .child("Attach to the focused game when no target is fixed"),
+                        ),
+                )
+                .child(
+                    row("Profiles", p)
+                        .child(toggle("s-switch", s.auto_switch_profiles, p, cx, |e, on, _, cx| {
+                            e.settings.auto_switch_profiles = on;
+                            e.settings_changed(cx);
+                        }))
+                        .child(div().text_size(px(11.)).text_color(p.dim).child("Switch profile automatically per game")),
+                ),
+        );
+
+        // Sensors
+        let gpus = cs.gpus.clone();
+        let mut gpu_opts = Vec::new();
+        for (i, g) in gpus.iter().enumerate() {
+            gpu_opts.push((
+                i,
+                SharedString::from(format!("{i}: {}", g.replace("NVIDIA GeForce ", "").replace("AMD Radeon", "Radeon"))),
+            ));
+        }
+        let cpu_label = s
+            .cpu_temp_sensor
+            .clone()
+            .map(|id| self.shared.telemetry.read().sensor(&id).map(|si| si.label.clone()).unwrap_or(id))
+            .unwrap_or_else(|| "Automatic".into());
+        let prov = |a: &Option<Availability>| match a {
+            Some(Availability::Available) => ("connected", p.accent),
+            Some(_) => ("not running", p.dim),
+            None => ("off", p.dim),
+        };
+        let (hw_t, hw_c) = prov(&cs.hwinfo);
+        let (lhm_t, lhm_c) = prov(&cs.lhm);
+        col = col.child(
+            section("Sensors", p)
+                .when(!gpu_opts.is_empty(), |d| {
+                    d.child(row("GPU", p).child(segmented("gpu", gpu_opts, &s.selected_gpu, p, cx, |e, v, _, cx| {
+                        e.settings.selected_gpu = v;
+                        e.settings_changed(cx);
+                    })))
+                })
+                .child(row("CPU temp", p).child(dropdown("cputemp", cpu_label, p, cx, |e, at, _, cx| {
+                    e.popover = Some(Popover { kind: PopKind::CpuTemp, at });
+                    cx.notify();
+                })))
+                .child(row("Interval", p).child(segmented("intv", vec![(250u32, "250 ms".into()), (500, "500 ms".into()), (1000, "1 s".into()), (2000, "2 s".into())], &s.sensor_interval_ms, p, cx, |e, v, _, cx| {
+                    e.settings.sensor_interval_ms = v;
+                    e.settings_changed(cx);
+                })))
+                .child(row("HWiNFO", p).child(toggle("s-hw", s.enable_hwinfo, p, cx, |e, on, _, cx| {
+                    e.settings.enable_hwinfo = on;
+                    e.settings_changed(cx);
+                })).child(pill(hw_t, hw_c)))
+                .child(row("LibreHM", p).child(toggle("s-lhm", s.enable_lhm, p, cx, |e, on, _, cx| {
+                    e.settings.enable_lhm = on;
+                    e.settings_changed(cx);
+                })).child(pill(lhm_t, lhm_c)))
+                .child(div().text_size(px(10.)).text_color(p.dim).child("HWiNFO (Settings → Shared Memory Support) and LibreHardwareMonitor are optional extra sources, e.g. for GPU hotspot or AMD/Intel GPU temperatures.")),
+        );
+
+        // Built-in CPU temperature / power (PawnIO)
+        let driver = framekit_native::pawnio::driver_installed();
+        let modules = framekit_native::pawnio::modules_present();
+        let (pt, pc) = match &cs.pawnio {
+            Some(Ok(())) => ("Running: CPU temperature and package power are read directly.".to_string(), p.accent),
+            Some(Err(e)) => (e.clone(), p.warn),
+            None => ("Starting…".to_string(), p.dim),
+        };
+        let running = matches!(cs.pawnio, Some(Ok(())));
+        col = col.child(
+            section("CPU temperature & power", p)
+                .child(div().text_size(px(12.)).text_color(pc).child(pt))
+                .when(!running, |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(div().text_size(px(11.)).text_color(p.muted).child("Windows has no API for CPU temperature or power. FrameKit reads the CPU's thermal and energy registers through PawnIO, the signed open-source driver LibreHardwareMonitor uses. Its modules only allow reading those registers."))
+                            .child(
+                                hstack()
+                                    .child(pill(if driver { "1. Driver installed" } else { "1. Driver missing" }, if driver { p.accent } else { p.warn }))
+                                    .when(!driver, |d| {
+                                        d.child(button("pawn-drv", "Install PawnIO (winget)", p, true, cx, |e, _, cx| {
+                                            match framekit_native::pawnio::start_driver_install() {
+                                                Ok(()) => e.notify("A console opened with winget. Confirm the installation there; FrameKit picks the driver up automatically."),
+                                                Err(err) => e.notify_error(err),
+                                            }
+                                            cx.notify();
+                                        }))
+                                    }),
+                            )
+                            .child(
+                                hstack()
+                                    .child(pill(if modules { "2. Modules present" } else { "2. Modules missing" }, if modules { p.accent } else { p.warn }))
+                                    .when(!modules, |d| {
+                                        d.child(button("pawn-mod", "Download signed modules (83 KB)", p, driver, cx, |e, _, cx| {
+                                            match framekit_native::pawnio::download_modules() {
+                                                Ok(dir) => e.notify(format!("Modules saved to {}", dir.display())),
+                                                Err(err) => e.notify_error(err),
+                                            }
+                                            cx.notify();
+                                        }))
+                                    }),
+                            )
+                            .child(pill(if cs.elevated { "3. Running as administrator" } else { "3. Needs administrator" }, if cs.elevated { p.accent } else { p.warn }))
+                            .child(div().text_size(px(10.)).text_color(p.dim).child(format!(
+                                "Driver: winget package namazso.PawnIO (pawnio.eu). Modules: official signed release {} from github.com/namazso/PawnIO.Modules (LGPL-2.1).",
+                                framekit_native::pawnio::MODULES_RELEASE
+                            ))),
+                    )
+                }),
+        );
+
+        // Appearance
+        col = col.child(
+            section("Appearance", p).child(
+                row("Accent", p)
+                    .child(swatch("accent", Some(s.accent), p, cx, |e, at, _, cx| {
+                        e.popover = Some(Popover {
+                            kind: PopKind::Color(ColorField::Accent),
+                            at,
+                        });
+                        cx.notify();
+                    }))
+                    .child(div().text_size(px(11.)).font_family(MONO).text_color(p.muted).child(s.accent.to_hex())),
+            ),
+        );
+
+        // App
+        col = col.child(
+            section("Application", p)
+                .child(
+                    row("Tray", p)
+                        .child(toggle("s-tray", s.minimize_to_tray, p, cx, |e, on, _, cx| {
+                            e.settings.minimize_to_tray = on;
+                            e.settings_changed(cx);
+                        }))
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(p.dim)
+                                .child("Closing the window keeps FrameKit running in the tray"),
+                        ),
+                )
+                .child(
+                    row("Start", p)
+                        .child(toggle("s-min", s.start_minimized, p, cx, |e, on, _, cx| {
+                            e.settings.start_minimized = on;
+                            e.settings_changed(cx);
+                        }))
+                        .child(div().text_size(px(11.)).text_color(p.dim).child("Start in the tray")),
+                ),
+        );
+
+        // Measured overhead
+        col = col.child(
+            section("Measured overhead", p).child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.))
+                    .font_family(MONO)
+                    .text_size(px(11.))
+                    .text_color(p.muted)
+                    .child(format!(
+                        "Overlay render   {:.3} ms avg · {:.3} ms max · {:.1} frames/s",
+                        st.render_ms_avg, st.render_ms_max, st.render_fps
+                    ))
+                    .child(format!("Sensor sampling  {:.2} ms per sample", cs.sample_ms))
+                    .child(format!(
+                        "Process CPU      {}",
+                        tel_cpu.map(|c| format!("{c:.2}% of one core")).unwrap_or_else(|| "—".into())
+                    ))
+                    .child(format!(
+                        "Working set      {}",
+                        tel_mem.map(|m| format!("{:.1} MB", m / 1048576.0)).unwrap_or_else(|| "—".into())
+                    ))
+                    .child(
+                        div()
+                            .text_color(p.dim)
+                            .font_family(crate::theme::SANS)
+                            .text_size(px(10.))
+                            .child("Measured live in this process. The overlay redraws only when values change and stops rendering while hidden."),
+                    ),
+            ),
+        );
+        col.into_any_element()
+    }
+
+    fn sensors_body(&mut self, p: Pal, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let search = self.input("search_sensor", window, cx);
+        let q = self.input_text("search_sensor", cx).to_lowercase();
+        let tel = self.shared.telemetry.read().clone();
+        let can_assign = self.selected().and_then(|n| n.widget()).and_then(|w| w.source()).is_some();
+        let mut rows = div().flex().flex_col();
+        let mut last = None;
+        let mut sensors = tel.sensors.clone();
+        sensors.sort_by_key(|s| (category_order(s.category), s.device.clone().unwrap_or_default()));
+        let total = sensors.len();
+        let live = sensors.iter().filter(|s| s.availability.is_available()).count();
+        for (i, s) in sensors.into_iter().enumerate() {
+            if !q.is_empty()
+                && !(s.id.to_lowercase().contains(&q)
+                    || s.label.to_lowercase().contains(&q)
+                    || s.source.to_lowercase().contains(&q)
+                    || s.device.as_deref().unwrap_or("").to_lowercase().contains(&q))
+            {
+                continue;
+            }
+            let cat = (s.category, s.device.clone());
+            if last.as_ref() != Some(&cat) {
+                rows = rows.child(div().px(px(14.)).pt(px(10.)).pb(px(3.)).text_size(px(10.)).text_color(p.dim).child(format!(
+                    "{}{}",
+                    s.category.label().to_uppercase(),
+                    s.device.as_ref().map(|d| format!("  ·  {d}")).unwrap_or_default()
+                )));
+                last = Some(cat);
+            }
+            let value = if s.text {
+                tel.texts.get(&s.id).cloned().unwrap_or_else(|| "N/A".into())
+            } else {
+                let v = tel.values.get(&s.id).copied();
+                let f = framekit_core::format::format_value(v, s.unit, &Default::default());
+                format!("{}{}", f.number, f.unit)
+            };
+            let (status, color) = match &s.availability {
+                Availability::Available if value != "N/A" => ("Live", p.accent),
+                Availability::Available => ("No data", p.dim),
+                Availability::Waiting(_) => ("Waiting", p.dim),
+                Availability::NeedsElevation(_) => ("Needs admin", p.warn),
+                Availability::NeedsProvider(_) => ("Needs provider", p.warn),
+                Availability::Unsupported(_) => ("Unsupported", p.danger),
+            };
+            let reason = s.availability.reason().to_string();
+            let id = s.id.clone();
+            rows = rows.child(
+                div()
+                    .id(SharedString::from(format!("sen-{i}")))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .px(px(14.))
+                    .min_h(px(26.))
+                    .text_size(px(12.))
+                    .hover(|st| st.bg(p.hover))
+                    .child(
+                        div()
+                            .w(px(230.))
+                            .flex_none()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(s.label.clone()),
+                    )
+                    .child(
+                        div()
+                            .w(px(180.))
+                            .flex_none()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .font_family(MONO)
+                            .text_size(px(11.))
+                            .text_color(p.dim)
+                            .child(s.id.clone()),
+                    )
+                    .child(
+                        div()
+                            .w(px(150.))
+                            .flex_none()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_size(px(11.))
+                            .text_color(p.muted)
+                            .child(s.source.clone()),
+                    )
+                    .child(div().w(px(110.)).flex_none().font_family(MONO).child(value))
+                    .child(pill(status, color))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_size(px(10.))
+                            .text_color(p.dim)
+                            .child(reason),
+                    )
+                    .when(can_assign && !s.text, |d| {
+                        d.child(button(SharedString::from(format!("use-{i}")), "Use", p, false, cx, move |e, w, cx| {
+                            e.set_metric(&crate::editor::MetricField::Source, &id, w, cx);
+                            e.notify(format!("Widget now shows {id}"));
+                        }))
+                    }),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .child(
+                hstack()
+                    .px(px(14.))
+                    .py(px(8.))
+                    .border_b_1()
+                    .border_color(p.border)
+                    .child(icon("search", 13., p.dim))
+                    .child(div().w(px(320.)).child(field(&search, p, false)))
+                    .child(div().text_size(px(11.)).text_color(p.dim).child(format!("{live} of {total} sensors live"))),
+            )
+            .child(rows)
+            .child(div().p(px(14.)).text_size(px(10.)).text_color(p.dim).child("Ids can be used in any widget, expression or text template. gpu.* refers to the GPU selected in Settings; gpu0.*, gpu1.* address a specific adapter."))
+            .into_any_element()
+    }
+}
+
+fn category_order(c: Category) -> u8 {
+    match c {
+        Category::Frames => 0,
+        Category::Gpu => 1,
+        Category::Cpu => 2,
+        Category::Memory => 3,
+        Category::Disk => 4,
+        Category::Network => 5,
+        Category::System => 6,
+        Category::Provider => 7,
+    }
+}
+
+#[allow(dead_code)]
+fn _h(c: framekit_core::Color) -> Hsla {
+    hsla(c)
+}

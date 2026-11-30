@@ -1,0 +1,2 @@
+// Icon resource 1 is the exe icon in Explorer and the window/taskbar icon (GPUI loads ID 1).
+1 ICON "assets/brand/framekit.ico"

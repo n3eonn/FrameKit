@@ -1,0 +1,53 @@
+# Permissions
+
+| Feature | Requirement |
+| --- | --- |
+| Overlay, window tracking, hotkey, editor | Standard user |
+| GPU (NVML, DXGI, WDDM counters), CPU utilization/clock, RAM, disk, network | Standard user |
+| FPS, frametimes, 1%/0.1% lows, frame pacing (ETW real-time session) | Administrator, **or** membership in the local *Performance Log Users* group |
+| CPU temperature and package power (built in, via PawnIO) | Administrator, plus the PawnIO driver and its two signed modules (one-time setup) |
+| GPU hotspot, AMD/Intel GPU temperatures | Optional external provider: HWiNFO (shared memory on) or LibreHardwareMonitor |
+
+## How FrameKit gets administrator rights
+
+By default FrameKit asks for administrator rights when it starts, with the normal UAC prompt. It never
+elevates silently. If you decline, it keeps running and shows a notice under the toolbar with a
+**Restart as administrator** button. Turn this off in **Settings → Administrator rights → At start**.
+
+- **Administrator accounts** can enable **No prompt**, which creates a scheduled task ("FrameKit
+  (elevated)", highest privileges, run on demand) after one UAC prompt. Later starts go through the task
+  with no prompt.
+- **Standard accounts** elevate with another account's credentials (for example `PC\Main`). The elevated
+  FrameKit then runs as that account, so FrameKit passes your data folder along (`--data-dir`) and keeps
+  using *your* profiles and settings in `%APPDATA%\FrameKit`. The no-prompt task is not offered in this
+  setup, because a task cannot elevate a standard account.
+
+A second launch of FrameKit (elevated or not) only brings the running copy to the front.
+
+## Frame timing without administrator rights
+
+Members of *Performance Log Users* can capture frames without elevation (sign out and in after joining):
+
+```powershell
+net localgroup "Performance Log Users" $env:USERNAME /add
+```
+
+(On localized Windows the group name is localized, e.g. *Leistungsprotokollbenutzer*. Its SID is
+`S-1-5-32-559`.) CPU temperature/power still need an elevated FrameKit.
+
+## CPU temperature and power setup (PawnIO)
+
+Windows has no API for CPU temperature or power. FrameKit reads the CPU's thermal and energy registers
+through [PawnIO](https://pawnio.eu), the signed, open-source driver LibreHardwareMonitor uses. FrameKit
+ships no driver of its own. **Settings → CPU temperature & power** walks through it:
+
+1. *Install PawnIO*: opens a console running `winget install --id namazso.PawnIO --exact`. You confirm the
+   installer and its UAC prompt.
+2. *Download signed modules*: fetches the official release
+   (`github.com/namazso/PawnIO.Modules`, `release_0_2_12.zip`, 83 KB, LGPL-2.1) with the `curl.exe` and
+   `tar.exe` that ship with Windows. It keeps only `AMDFamily17.bin` and `IntelMSR.bin` in
+   `%APPDATA%\FrameKit\pawnio`. Modules next to `FrameKit.exe` in a `pawnio` folder are also found.
+3. Run FrameKit elevated.
+
+The modules only allow-list reading the thermal, SMN temperature and RAPL energy registers FrameKit uses.
+FrameKit is the only component that talks to the driver. Uninstall PawnIO from *Apps & features*.

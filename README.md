@@ -1,0 +1,134 @@
+<p align="center"><img src="app/assets/brand/logo-512.png" alt="FrameKit" width="256"></p>
+
+<p align="center">
+  A lightweight, fully customizable real-time performance overlay for Windows games, written in Rust.
+</p>
+
+<p align="center">
+  <a href="https://github.com/N3EONN/FrameKit/releases/latest"><b>Download the latest release</b></a>
+</p>
+
+![The FrameKit editor](docs/images/editor.png)
+
+- **Editor**: a Figma-style canvas built with [GPUI](https://gpui.rs) and gpui-component (via `gpui-kit`).
+- **Overlay**: a separate click-through window drawn with Direct2D on a DirectComposition swap chain.
+- **Data**: real measurements only — NVML, DXGI, Windows performance counters (PDH), ETW present events
+  (the same events PresentMon uses), and optional HWiNFO / LibreHardwareMonitor sensors. Anything that
+  cannot be measured shows **N/A**.
+
+No Electron, webviews or C#, and nothing is injected into game processes.
+
+## Download and install
+
+1. Download `FrameKit.exe` from the [latest release](https://github.com/N3EONN/FrameKit/releases/latest).
+   It is a single portable file; there is no installer. Put it anywhere, for example in
+   `%LOCALAPPDATA%\Programs\FrameKit`.
+2. Start it. The executable is not code-signed, so Windows SmartScreen may show *"Windows protected your
+   PC"* on the first start: click **More info → Run anyway**.
+3. FrameKit asks for administrator rights (UAC). They are needed for FPS/frametimes and CPU
+   temperature/power. Everything else also works without them; see [docs/PERMISSIONS.md](docs/PERMISSIONS.md).
+
+Requirements: Windows 10 or 11 (x64) and a DirectX 11 capable GPU. Settings, profiles and the log live in
+`%APPDATA%\FrameKit`. To uninstall, delete the exe and that folder.
+
+## Quick start
+
+1. Pick a game in the toolbar's target dropdown, or leave **Auto-detect game** on.
+2. Pick or edit a profile (four presets are created on first start), or add widgets from the left panel.
+3. Click **Activate overlay**. Toggle it in game with **Ctrl+Shift+F10** (configurable).
+
+CPU temperature/power also need a one-time PawnIO setup (Settings → CPU temperature & power). Alternatively
+add your account to the *Performance Log Users* group for FPS without elevation. See
+[docs/PERMISSIONS.md](docs/PERMISSIONS.md).
+
+The overlay works in windowed, borderless and (on Windows 10/11) most "fullscreen" games. Some OpenGL games
+in exact-fullscreen windows (e.g. Minecraft) need a windowed mode; see
+[docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+
+| Graph overlay | Compact performance bar |
+| --- | --- |
+| ![Graph overlay preset](docs/images/graphs.png) | ![Compact performance bar preset](docs/images/compact.png) |
+
+*Screenshots use the editor's simulated preview over a generated backdrop.*
+
+## Features
+
+- **Target selection**: searchable list of windows with icons, executable, pid and size; likely games
+  first; whole-monitor targets; automatic re-attach when the game starts again; follows window
+  movement, resizing, focus, minimizing and DPI.
+- **Editor**: unlimited widgets, drag/resize with 8 handles (also around a multi-selection), scale mode
+  (`K`, on by default: resizing scales text sizes, spacing and line widths with the box, for one or several
+  elements at once; hold Ctrl while dragging to invert), multi-select (shift-click, marquee), group /
+  ungroup (Ctrl+G / Ctrl+Shift+G), nested containers, duplicate, copy/paste, reorder (drag in the Layers
+  panel, `[` `]`), lock/hide, undo/redo (200 steps), zoom/pan, alignment guides and grid snapping, 9-point
+  screen anchors, exact X/Y/W/H input (accepts arithmetic like `1920/2`), align and distribute tools,
+  reference screenshot (load a file or capture the target), preview mode.
+- **Widgets**: numeric value, text with live `{metric}` templates, line/area/bar graphs, bar chart
+  (e.g. per-core load), progress bar, circular gauge, rectangle, divider, image, icon, container.
+  Smart widgets (GPU, CPU, FPS & frametime, memory, compact bar, temperatures, network) are ordinary
+  groups of these primitives: every child can be removed, retargeted, restyled or rearranged.
+- **Auto layout**: row/column containers with padding, spacing, alignment, distribution, hug/fixed/fill
+  sizing, clipping, background and border.
+- **Styling**: font family/size/weight, colors with alpha, opacity, radius, padding, prefixes/suffixes,
+  decimals, unit display (auto/hidden/custom, byte scale, Fahrenheit), graph history, thickness, auto or
+  manual scale, grid lines, conditional colors (threshold or expression) and conditional visibility.
+- **Expressions**: a small, safe language (`x / 1024`, `max(gpu.temp, gpu.hotspot)`,
+  `fps < 60 && gpu.util > 95`) with no loops, assignments or side effects.
+- **Profiles**: unlimited, per-game assignment with automatic switching, a default profile,
+  duplicate, import/export (`.framekit.json`), autosave (one second after the last change).
+- **Sensor browser**: every sensor with its source API, device, live value, unit and availability
+  (with the reason when unavailable). Choose the GPU and the CPU temperature sensor in Settings.
+- **System tray**, single instance, global show/hide hotkey, configurable refresh rates.
+
+## Anti-cheat
+
+FrameKit is an external overlay: it only uses documented user-mode APIs and its own window, and never
+reads or writes game memory. It does not bypass or interact with anti-cheat systems. Details in
+[docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+
+## Building from source
+
+Requires a recent stable Rust toolchain (MSVC) on Windows.
+
+```powershell
+cargo run --release -p framekit
+```
+
+| Crate | Purpose |
+| --- | --- |
+| `crates/core` | Platform-independent model: document tree, layout engine, display list, metrics, expressions, frame statistics, presets, profiles. Fully unit tested. |
+| `crates/native` | Windows layer: sensor collectors, ETW frame capture, window tracking, DirectWrite measuring, the Direct2D/DirectComposition overlay. |
+| `app` | The GPUI editor (`FrameKit.exe`). |
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/SENSORS.md](docs/SENSORS.md),
+[docs/COMPATIBILITY.md](docs/COMPATIBILITY.md), [docs/PERMISSIONS.md](docs/PERMISSIONS.md) and
+[docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+
+### Development
+
+```powershell
+cargo fmt --all
+cargo clippy --workspace --all-targets
+cargo test --workspace
+cargo build --release
+```
+
+The app icon (exe, window, taskbar, tray) and the toolbar mark are generated from
+`app/assets/brand/framekit-logo.webp`. After changing the artwork, regenerate them with
+`cargo run -p framekit --example brand_assets`. `app/build.rs` embeds `framekit.ico` as icon resource 1.
+
+Diagnostics:
+
+```powershell
+cargo run -p framekit-native --example probe                 # live sensor values and availability
+cargo run -p framekit-native --example probe -- overlay 20   # show the overlay on monitor 1 and measure it
+cargo run -p framekit-native --example probe -- frames game.exe   # frame statistics (run elevated)
+target\debug\FrameKit.exe --selftest C:\temp\framekit-selftest --data-dir C:\temp\framekit-data   # scripted editor test with screenshots
+```
+
+The README screenshots come from the same harness:
+`$env:FRAMEKIT_README_SHOTS=1; target\debug\FrameKit.exe --selftest C:\temp\shots --data-dir C:\temp\shots-data`.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Icons: [Lucide](https://lucide.dev) (ISC, see `app/assets/LICENSE-LUCIDE`).
