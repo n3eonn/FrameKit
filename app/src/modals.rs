@@ -324,12 +324,23 @@ impl Editor {
                                 hstack()
                                     .child(pill(if driver { "1. Driver installed" } else { "1. Driver missing" }, if driver { p.accent } else { p.warn }))
                                     .when(!driver, |d| {
-                                        d.child(button("pawn-drv", "Install PawnIO (winget)", p, true, cx, |e, _, cx| {
-                                            match framekit_native::pawnio::start_driver_install() {
-                                                Ok(()) => e.notify("A console opened with winget. Confirm the installation there; FrameKit picks the driver up automatically."),
-                                                Err(err) => e.notify_error(err),
-                                            }
+                                        d.child(button("pawn-drv", "Install PawnIO", p, true, cx, |e, window, cx| {
+                                            e.notify("Downloading the PawnIO installer…");
                                             cx.notify();
+                                            cx.spawn_in(window, async move |this, cx| {
+                                                let res = cx
+                                                    .background_executor()
+                                                    .spawn(async { framekit_native::pawnio::start_driver_install() })
+                                                    .await;
+                                                let _ = this.update_in(cx, |e, _, cx| {
+                                                    match res {
+                                                        Ok(()) => e.notify("The PawnIO installer opened. Confirm the installation there; FrameKit picks the driver up automatically."),
+                                                        Err(err) => e.notify_error(err),
+                                                    }
+                                                    cx.notify();
+                                                });
+                                            })
+                                            .detach();
                                         }))
                                     }),
                             )
@@ -348,7 +359,8 @@ impl Editor {
                             )
                             .child(pill(if cs.elevated { "3. Running as administrator" } else { "3. Needs administrator" }, if cs.elevated { p.accent } else { p.warn }))
                             .child(div().text_size(px(10.)).text_color(p.dim).child(format!(
-                                "Driver: winget package namazso.PawnIO (pawnio.eu). Modules: official signed release {} from github.com/namazso/PawnIO.Modules (LGPL-2.1).",
+                                "Driver: official signed installer {} from github.com/namazso/PawnIO.Setup (pawnio.eu), checksum-verified. Modules: official signed release {} from github.com/namazso/PawnIO.Modules (LGPL-2.1).",
+                                framekit_native::pawnio::DRIVER_RELEASE,
                                 framekit_native::pawnio::MODULES_RELEASE
                             ))),
                     )

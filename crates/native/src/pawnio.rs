@@ -28,6 +28,9 @@ const FN_NAME_LENGTH: usize = 32;
 
 pub const MODULES_RELEASE: &str = "0.2.12";
 pub const MODULES_URL: &str = "https://github.com/namazso/PawnIO.Modules/releases/download/0.2.12/release_0_2_12.zip";
+pub const DRIVER_RELEASE: &str = "2.2.0";
+const DRIVER_URL: &str = "https://github.com/namazso/PawnIO.Setup/releases/download/2.2.0/PawnIO_setup.exe";
+const DRIVER_SHA256: &str = "1f519a22e47187f70a1379a48ca604981c4fcf694f4e65b734aaa74a9fba3032";
 
 /// One PawnIO executor with one loaded module.
 pub struct PawnIo {
@@ -148,23 +151,16 @@ pub fn module_dirs() -> Vec<PathBuf> {
 }
 
 fn find_module(name: &str) -> Option<Vec<u8>> {
-    for d in module_dirs() {
-        // Release zips nest files in folders; search one level deep as well.
-        let direct = d.join(name);
-        if let Ok(b) = std::fs::read(&direct) {
-            return Some(b);
-        }
-        if let Ok(rd) = std::fs::read_dir(&d) {
-            for e in rd.flatten() {
-                if e.path().is_dir() {
-                    if let Ok(b) = std::fs::read(e.path().join(name)) {
-                        return Some(b);
-                    }
-                }
-            }
-        }
+    module_dirs().iter().find_map(|d| find_in(d, name)).and_then(|p| std::fs::read(p).ok())
+}
+
+/// `dir/name`, or `dir/*/name` (release zips nest files in folders).
+fn find_in(dir: &std::path::Path, name: &str) -> Option<PathBuf> {
+    let direct = dir.join(name);
+    if direct.is_file() {
+        return Some(direct);
     }
-    None
+    std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path().join(name)).find(|p| p.is_file())
 }
 
 pub fn driver_installed() -> bool {
@@ -435,19 +431,35 @@ pub fn download_modules() -> Result<PathBuf, String> {
     if !ok.status.success() {
         return Err(format!("Download failed: {}", String::from_utf8_lossy(&ok.stderr).trim()));
     }
+    // Extract into an empty folder (Windows' tar.exe refuses to overwrite existing files),
+    // then keep only the modules FrameKit loads and the license.
+    let tmp = dir.join("extract.tmp");
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
     let ok = std::process::Command::new("tar.exe")
         .arg("-xf")
         .arg(&zip)
         .arg("-C")
-        .arg(&dir)
+        .arg(&tmp)
         .creation_flags(0x0800_0000)
         .output()
-        .map_err(|e| format!("tar.exe: {e}"))?;
-    if !ok.status.success() {
-        return Err(format!("Extracting failed: {}", String::from_utf8_lossy(&ok.stderr).trim()));
-    }
+        .map_err(|e| format!("tar.exe: {e}"));
     let _ = std::fs::remove_file(&zip);
-    // Keep only the modules FrameKit loads (and the license).
+    let extracted = match ok {
+        Ok(o) if o.status.success() => Ok(()),
+        Ok(o) => Err(format!("Extracting failed: {}", String::from_utf8_lossy(&o.stderr).trim())),
+        Err(e) => Err(e),
+    }
+    .and_then(|()| {
+        for name in ["AMDFamily17.bin", "IntelMSR.bin", "COPYING"] {
+            if let Some(src) = find_in(&tmp, name) {
+                std::fs::copy(&src, dir.join(name)).map_err(|e| format!("Saving {name} failed: {e}"))?;
+            }
+        }
+        Ok(())
+    });
+    let _ = std::fs::remove_dir_all(&tmp);
+    extracted?;
     if let Ok(rd) = std::fs::read_dir(&dir) {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
@@ -466,16 +478,76 @@ pub fn modules_present() -> bool {
     find_module("AMDFamily17.bin").is_some() || find_module("IntelMSR.bin").is_some()
 }
 
-/// Opens a console running `winget install namazso.PawnIO` so the user sees and confirms
-/// the installation (the PawnIO installer asks for administrator rights itself).
+/// Downloads the official signed PawnIO installer, checks it against the pinned SHA-256 and
+/// starts it (with a UAC prompt when FrameKit is not elevated). The user confirms the
+/// installation in the installer's own window. Blocking: call it off the UI thread.
+///
+/// winget is deliberately not used: on many PCs its source is broken or missing
+/// (e.g. `0x8a15000f`, "data required by the source is missing").
 pub fn start_driver_install() -> Result<(), String> {
+    let setup = download_driver_installer()?;
+    run_elevated(&setup)
+}
+
+pub fn download_driver_installer() -> Result<PathBuf, String> {
     use std::os::windows::process::CommandExt;
-    std::process::Command::new("cmd.exe")
-        .args(["/c", "winget install --id namazso.PawnIO --exact & pause"])
-        .creation_flags(0x0000_0010) // CREATE_NEW_CONSOLE
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("Could not start winget: {e}"))
+    let dir = crate::util::app_dir().join("pawnio");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let setup = dir.join(format!("PawnIO_setup-{DRIVER_RELEASE}.exe"));
+    if std::fs::read(&setup).ok().is_some_and(|b| sha256_hex(&b).as_deref() == Some(DRIVER_SHA256)) {
+        return Ok(setup);
+    }
+    let part = dir.join(format!("PawnIO_setup-{DRIVER_RELEASE}.part"));
+    let out = std::process::Command::new("curl.exe")
+        .args(["-L", "--fail", "--silent", "--show-error", "--retry", "2", "-o"])
+        .arg(&part)
+        .arg(DRIVER_URL)
+        .creation_flags(0x0800_0000)
+        .output()
+        .map_err(|e| format!("curl.exe: {e}"))?;
+    if !out.status.success() {
+        let _ = std::fs::remove_file(&part);
+        return Err(format!(
+            "Downloading PawnIO failed: {}. You can also install it manually from pawnio.eu.",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    let bytes = std::fs::read(&part).map_err(|e| e.to_string())?;
+    if sha256_hex(&bytes).as_deref() != Some(DRIVER_SHA256) {
+        let _ = std::fs::remove_file(&part);
+        return Err("The downloaded PawnIO installer does not match the expected checksum; it was not started.".into());
+    }
+    std::fs::rename(&part, &setup).map_err(|e| e.to_string())?;
+    Ok(setup)
+}
+
+/// Starts `exe` with the "runas" verb: a UAC prompt unless FrameKit is already elevated.
+fn run_elevated(exe: &std::path::Path) -> Result<(), String> {
+    use windows::core::w;
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SHELLEXECUTEINFOW};
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let file = HSTRING::from(exe.as_os_str());
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        lpVerb: w!("runas"),
+        lpFile: windows::core::PCWSTR(file.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    unsafe { ShellExecuteExW(&mut info) }.map_err(|e| {
+        if e.code().0 as u32 == 0x8007_04C7 {
+            "The PawnIO installation was cancelled".to_string()
+        } else {
+            format!("Could not start the PawnIO installer: {}", e.message())
+        }
+    })
+}
+
+fn sha256_hex(data: &[u8]) -> Option<String> {
+    use windows::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
+    let mut out = [0u8; 32];
+    unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, data, &mut out) }.ok().ok()?;
+    Some(out.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 #[cfg(test)]
@@ -496,6 +568,14 @@ mod tests {
         assert_eq!(zen_ccd(2920, true), Some(60.0)); // 0xB68: valid bit set, same as k10temp (raw & 0x7FF) * 0.125 - 49
         assert_eq!(zen_tctl_offset("AMD Ryzen 7 1700X Eight-Core Processor"), -20.0);
         assert_eq!(zen_tctl_offset("AMD Ryzen 7 9800X3D 8-Core Processor"), 0.0);
+    }
+
+    #[test]
+    fn sha256_known_vector() {
+        assert_eq!(
+            sha256_hex(b"abc").as_deref(),
+            Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        );
     }
 
     #[test]

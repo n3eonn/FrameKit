@@ -41,8 +41,10 @@ Windows has no API for CPU temperature or power. FrameKit reads the CPU's therma
 through [PawnIO](https://pawnio.eu), the signed, open-source driver LibreHardwareMonitor uses. FrameKit
 ships no driver of its own. **Settings → CPU temperature & power** walks through it:
 
-1. *Install PawnIO*: opens a console running `winget install --id namazso.PawnIO --exact`. You confirm the
-   installer and its UAC prompt.
+1. *Install PawnIO*: downloads the official signed installer (`github.com/namazso/PawnIO.Setup`, release
+   2.2.0, `PawnIO_setup.exe`) with `curl.exe`, checks it against a pinned SHA-256 and starts it. You
+   confirm the installer (and its UAC prompt if FrameKit is not elevated). winget is not needed. You can
+   also install PawnIO yourself from [pawnio.eu](https://pawnio.eu).
 2. *Download signed modules*: fetches the official release
    (`github.com/namazso/PawnIO.Modules`, `release_0_2_12.zip`, 83 KB, LGPL-2.1) with the `curl.exe` and
    `tar.exe` that ship with Windows. It keeps only `AMDFamily17.bin` and `IntelMSR.bin` in
