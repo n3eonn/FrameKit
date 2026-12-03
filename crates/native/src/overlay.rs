@@ -552,6 +552,9 @@ struct Tracker {
     current: Option<(isize, String, String)>,
     last_search: f64,
     last_fg: isize,
+    /// With a whole-monitor target: the process whose frames are measured (the last
+    /// foreground window that presented frames).
+    monitor_pid: u32,
 }
 
 pub fn spawn(shared: Arc<Shared>) -> JoinHandle<()> {
@@ -590,6 +593,7 @@ fn run(shared: &Shared) -> windows::core::Result<()> {
         current: None,
         last_search: f64::NEG_INFINITY,
         last_fg: 0,
+        monitor_pid: 0,
     };
     let mut shown = false;
     let mut hidden_by_hotkey = false;
@@ -657,9 +661,15 @@ fn run(shared: &Shared) -> windows::core::Result<()> {
                     };
                     let current_pid = tracker.current.as_ref().and_then(|(h, _, _)| targets::window_state(*h)).map(|ws| ws.pid);
                     if let Some(w) = found.filter(|w| current_pid != Some(w.pid)) {
-                        if tracker.current.is_some() {
-                            crate::util::log(format!("overlay target: switched to {} ({})", w.exe_name, w.title));
-                        }
+                        let verb = if tracker.current.is_some() { "switched to" } else { "acquired" };
+                        crate::util::log(format!(
+                            "overlay target: {verb} {} ({}) pid={} presenting={} fullscreen={}",
+                            w.exe_name,
+                            w.title,
+                            w.pid,
+                            presenting.contains(&w.pid),
+                            w.fullscreen
+                        ));
                         tracker.current = Some((w.hwnd, w.exe_name, w.title));
                     }
                 }
@@ -692,8 +702,13 @@ fn run(shared: &Shared) -> windows::core::Result<()> {
                     }
                 },
                 Some(Target::Monitor(r)) => {
+                    // A monitor has no frames of its own: measure the game in front.
+                    let own = std::process::id();
+                    if let Some(pid) = targets::window_state(fg).map(|ws| ws.pid).filter(|p| *p != own && presenting.contains(p)) {
+                        tracker.monitor_pid = pid;
+                    }
                     st.target_hwnd = None;
-                    st.target_pid = 0;
+                    st.target_pid = tracker.monitor_pid;
                     st.target_exe.clear();
                     st.target_title = "Monitor".into();
                     st.target_size = (r.w, r.h);

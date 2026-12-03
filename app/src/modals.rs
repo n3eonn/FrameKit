@@ -64,11 +64,159 @@ impl Editor {
 }
 
 impl Editor {
+    /// Checks GitHub for a newer release: a few seconds after start, then every 6 hours.
+    /// Debug builds and the self-test only check when asked.
+    pub fn start_update_checks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if cfg!(debug_assertions) || std::env::args().any(|a| a == "--selftest") {
+            return;
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            let mut wait = std::time::Duration::from_secs(5);
+            loop {
+                cx.background_executor().timer(wait).await;
+                wait = std::time::Duration::from_secs(6 * 3600);
+                let Ok(enabled) = this.update(cx, |e, _| e.settings.check_updates) else {
+                    break;
+                };
+                if !enabled {
+                    continue;
+                }
+                let res = cx.background_executor().spawn(async { crate::update::latest(false) }).await;
+                if this.update(cx, |e, cx| e.update_checked(res, false, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub fn check_for_update(&mut self, manual: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if manual {
+            self.notify("Checking for updates…");
+            cx.notify();
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            let res = cx.background_executor().spawn(async move { crate::update::latest(manual) }).await;
+            let _ = this.update(cx, |e, cx| e.update_checked(res, manual, cx));
+        })
+        .detach();
+    }
+
+    fn update_checked(&mut self, res: Result<crate::update::Release, String>, manual: bool, cx: &mut Context<Self>) {
+        match res {
+            Ok(r) if crate::update::is_newer(&r) => {
+                let ask = manual || (self.settings.skipped_update.as_deref() != Some(r.tag.as_str()) && !crate::update::dismissed(&r.tag));
+                if ask && (self.modal.is_none() || (manual && self.modal == Some(Modal::Settings))) {
+                    crate::update::dismiss(&r.tag); // ask once per run unless asked for
+                    self.modal = Some(Modal::Update);
+                }
+                self.update = Some(r);
+            }
+            Ok(_) => {
+                self.update = None;
+                if manual {
+                    self.notify(format!(
+                        "FrameKit {} is up to date.",
+                        crate::update::version_label(crate::update::current_version())
+                    ));
+                }
+            }
+            Err(err) => {
+                framekit_native::util::log(&err);
+                if manual {
+                    self.notify_error(err);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn install_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(r) = self.update.clone() else { return };
+        if self.updating {
+            return;
+        }
+        self.updating = true;
+        self.flush_profile();
+        self.flush_settings();
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let res = cx.background_executor().spawn(async move { crate::update::install(&r) }).await;
+            let _ = this.update(cx, |e, cx| {
+                match res.and_then(|exe| crate::update::restart(&exe)) {
+                    Ok(()) => {
+                        e.shared.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+                        cx.quit();
+                    }
+                    Err(err) => {
+                        e.updating = false;
+                        e.notify_error(err);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn update_body(&mut self, p: Pal, cx: &mut Context<Self>) -> AnyElement {
+        let Some(r) = self.update.clone() else {
+            return div().p(px(16.)).child("No update available.").into_any_element();
+        };
+        let current = crate::update::version_label(crate::update::current_version());
+        let mut notes = r.notes.trim().to_string();
+        if notes.chars().count() > 1500 {
+            notes = notes.chars().take(1500).collect::<String>() + "…";
+        }
+        let busy = self.updating;
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .p(px(16.))
+            .child(div().text_size(px(13.)).child(format!("FrameKit {} is available. You have {current}.", r.tag)))
+            .when(!notes.is_empty(), |d| {
+                d.child(
+                    div()
+                        .id("upd-notes")
+                        .max_h(px(260.))
+                        .overflow_y_scroll()
+                        .p(px(8.))
+                        .rounded(px(4.))
+                        .bg(p.raised)
+                        .text_size(px(11.))
+                        .text_color(p.muted)
+                        .child(notes),
+                )
+            })
+            .child(div().text_size(px(10.)).text_color(p.dim).child(
+                "The new FrameKit.exe is downloaded from this project's GitHub releases, checked against its published SHA-256 and replaces the current file. FrameKit then restarts; your profiles and settings are kept.",
+            ))
+            .child(if busy {
+                hstack().child(div().text_size(px(12.)).text_color(p.accent).child("Downloading and installing…"))
+            } else {
+                hstack()
+                    .gap(px(8.))
+                    .child(button("upd-go", "Update and restart", p, true, cx, |e, window, cx| e.install_update(window, cx)))
+                    .child(button("upd-later", "Later", p, false, cx, |e, _, cx| {
+                        e.modal = None;
+                        cx.notify();
+                    }))
+                    .child(button("upd-skip", "Skip this version", p, false, cx, |e, _, cx| {
+                        e.settings.skipped_update = e.update.as_ref().map(|r| r.tag.clone());
+                        e.modal = None;
+                        e.settings_changed(cx);
+                    }))
+            })
+            .into_any_element()
+    }
+
     pub fn render_modal(&mut self, p: Pal, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let m = self.modal?;
         let (title, body, width) = match m {
             Modal::Settings => ("Settings", self.settings_body(p, cx), 560.),
             Modal::Sensors => ("Sensor browser", self.sensors_body(p, window, cx), 900.),
+            Modal::Update => ("Update available", self.update_body(p, cx), 480.),
         };
         Some(
             div()
@@ -255,13 +403,18 @@ impl Editor {
 
         // Sensors
         let gpus = cs.gpus.clone();
-        let mut gpu_opts = Vec::new();
+        let mut gpu_opts: Vec<(Option<usize>, SharedString)> = Vec::new();
+        if gpus.len() > 1 {
+            gpu_opts.push((None, "Auto".into()));
+        }
         for (i, g) in gpus.iter().enumerate() {
             gpu_opts.push((
-                i,
+                Some(i),
                 SharedString::from(format!("{i}: {}", g.replace("NVIDIA GeForce ", "").replace("AMD Radeon", "Radeon"))),
             ));
         }
+        // With a single adapter, "Auto" and that adapter are the same.
+        let gpu_current = if gpus.len() > 1 { s.gpu } else { Some(0) };
         let cpu_label = s
             .cpu_temp_sensor
             .clone()
@@ -277,10 +430,16 @@ impl Editor {
         col = col.child(
             section("Sensors", p)
                 .when(!gpu_opts.is_empty(), |d| {
-                    d.child(row("GPU", p).child(segmented("gpu", gpu_opts, &s.selected_gpu, p, cx, |e, v, _, cx| {
-                        e.settings.selected_gpu = v;
+                    d.child(row("GPU", p).child(segmented("gpu", gpu_opts, &gpu_current, p, cx, |e, v, _, cx| {
+                        e.settings.gpu = if e.shared.collector_status.read().gpus.len() > 1 { v } else { None };
                         e.settings_changed(cx);
                     })))
+                    .when(gpus.len() > 1 && s.gpu.is_none(), |d| {
+                        d.child(div().text_size(px(10.)).text_color(p.dim).child(format!(
+                            "Auto uses {} (the GPU games render on).",
+                            gpus.get(cs.auto_gpu).cloned().unwrap_or_default()
+                        )))
+                    })
                 })
                 .child(row("CPU temp", p).child(dropdown("cputemp", cpu_label, p, cx, |e, at, _, cx| {
                     e.popover = Some(Popover { kind: PopKind::CpuTemp, at });
@@ -365,6 +524,46 @@ impl Editor {
                             ))),
                     )
                 }),
+        );
+
+        // Updates
+        let current = crate::update::version_label(crate::update::current_version());
+        let (utext, ucolor) = match &self.update {
+            Some(r) => (format!("FrameKit {current}. Version {} is available.", r.tag), p.accent),
+            None => (format!("FrameKit {current}"), p.muted),
+        };
+        let has_update = self.update.is_some();
+        col = col.child(
+            section("Updates", p)
+                .child(div().text_size(px(12.)).text_color(ucolor).child(utext))
+                .child(
+                    row("Check", p)
+                        .child(toggle("s-upd", s.check_updates, p, cx, |e, on, _, cx| {
+                            e.settings.check_updates = on;
+                            e.settings_changed(cx);
+                        }))
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(p.dim)
+                                .child("Look for new versions on GitHub and ask before updating"),
+                        ),
+                )
+                .child(hstack().child(button(
+                    "upd-now",
+                    if has_update { "Update…" } else { "Check now" },
+                    p,
+                    has_update,
+                    cx,
+                    |e, window, cx| {
+                        if e.update.is_some() {
+                            e.modal = Some(Modal::Update);
+                            cx.notify();
+                        } else {
+                            e.check_for_update(true, window, cx);
+                        }
+                    },
+                ))),
         );
 
         // Appearance

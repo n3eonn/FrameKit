@@ -31,6 +31,9 @@ No Electron, webviews or C#, and nothing is injected into game processes.
 Requirements: Windows 10 or 11 (x64) and a DirectX 11 capable GPU. Settings, profiles and the log live in
 `%APPDATA%\FrameKit`. To uninstall, delete the exe and that folder.
 
+FrameKit checks this repository's releases at start and asks before updating (Settings → Updates). An update
+downloads the new `FrameKit.exe`, verifies its published SHA-256, replaces the old file and restarts.
+
 ## Quick start
 
 1. Pick a game in the toolbar's target dropdown, or leave **Auto-detect game** on.

@@ -130,6 +130,14 @@ pub fn app_dir() -> std::path::PathBuf {
     dir
 }
 
+/// Lower-case hex SHA-256 of `data` (Windows CNG).
+pub fn sha256_hex(data: &[u8]) -> Option<String> {
+    use windows::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
+    let mut out = [0u8; 32];
+    unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, data, &mut out) }.ok().ok()?;
+    Some(out.iter().map(|b| format!("{b:02x}")).collect())
+}
+
 /// Appends a line to `%APPDATA%\FrameKit\framekit.log` (kept small).
 pub fn log(msg: impl AsRef<str>) {
     use std::io::Write;

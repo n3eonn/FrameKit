@@ -19,7 +19,7 @@ use windows::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingl
 use windows::Win32::System::IO::DeviceIoControl;
 
 use crate::providers::{Kind, Reading};
-use crate::util::OwnedHandle;
+use crate::util::{sha256_hex, OwnedHandle};
 
 const DEVICE_TYPE: u32 = 41394 << 16;
 const IOCTL_PIO_LOAD_BINARY: u32 = DEVICE_TYPE | (0x821 << 2);
@@ -247,6 +247,14 @@ pub fn zen_tctl(raw: u32) -> f64 {
     }
 }
 
+/// Intel package temperature from IA32_PACKAGE_THERM_STATUS: TjMax minus the digital
+/// readout in bits 22:16. Unlike the per-core IA32_THERM_STATUS this register has no
+/// "reading valid" bit (bit 31 is reserved and reads 0), so none is checked.
+pub fn intel_package_temp(status: u32, tjmax: f64) -> Option<f64> {
+    let t = tjmax - ((status >> 16) & 0x7F) as f64;
+    (t > 0.0 && t < 150.0).then_some(t)
+}
+
 /// Tctl → Tdie offset for the few models that report an inflated Tctl (k10temp table).
 pub fn zen_tctl_offset(cpu_name: &str) -> f64 {
     if ["1600X", "1700X", "1800X"].iter().any(|m| cpu_name.contains(m)) {
@@ -317,8 +325,11 @@ impl CpuSensors {
                 };
             }
             Vendor::Intel => {
-                let pu = s.io.read_msr(MSR_RAPL_POWER_UNIT)? as u32;
-                s.energy_unit = 1.0 / (1u64 << ((pu >> 8) & 0x1F)) as f64;
+                // The package temperature is required; RAPL energy (power) is optional.
+                s.io.read_msr(IA32_PACKAGE_THERM_STATUS)?;
+                if let Ok(pu) = s.io.read_msr(MSR_RAPL_POWER_UNIT) {
+                    s.energy_unit = 1.0 / (1u64 << ((pu as u32 >> 8) & 0x1F)) as f64;
+                }
                 if let Ok(t) = s.io.read_msr(IA32_TEMPERATURE_TARGET) {
                     let v = ((t >> 16) & 0xFF) as f64;
                     if v > 0.0 {
@@ -386,13 +397,16 @@ impl CpuSensors {
             }
             Vendor::Intel => {
                 let st = self.io.read_msr(IA32_PACKAGE_THERM_STATUS)? as u32;
-                if st & 0x8000_0000 != 0 {
-                    let delta = ((st & 0x007F_0000) >> 16) as f64;
-                    push("CPU Package", "package", Kind::Temp, Unit::Celsius, self.tjmax - delta);
+                if let Some(t) = intel_package_temp(st, self.tjmax) {
+                    push("CPU Package", "package", Kind::Temp, Unit::Celsius, t);
                 }
-                let e = self.io.read_msr(MSR_PKG_ENERGY_STATUS)? as u32;
-                if let Some(w) = self.power(now, e) {
-                    push("CPU Package Power", "power", Kind::Power, Unit::Watts, w);
+                // Some laptops lock RAPL; keep the temperature when energy is unreadable.
+                if self.energy_unit > 0.0 {
+                    if let Ok(e) = self.io.read_msr(MSR_PKG_ENERGY_STATUS) {
+                        if let Some(w) = self.power(now, e as u32) {
+                            push("CPU Package Power", "power", Kind::Power, Unit::Watts, w);
+                        }
+                    }
                 }
             }
             Vendor::Other => {}
@@ -543,13 +557,6 @@ fn run_elevated(exe: &std::path::Path) -> Result<(), String> {
     })
 }
 
-fn sha256_hex(data: &[u8]) -> Option<String> {
-    use windows::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
-    let mut out = [0u8; 32];
-    unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, data, &mut out) }.ok().ok()?;
-    Some(out.iter().map(|b| format!("{b:02x}")).collect())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -568,6 +575,14 @@ mod tests {
         assert_eq!(zen_ccd(2920, true), Some(60.0)); // 0xB68: valid bit set, same as k10temp (raw & 0x7FF) * 0.125 - 49
         assert_eq!(zen_tctl_offset("AMD Ryzen 7 1700X Eight-Core Processor"), -20.0);
         assert_eq!(zen_tctl_offset("AMD Ryzen 7 9800X3D 8-Core Processor"), 0.0);
+    }
+
+    #[test]
+    fn intel_package_temperature() {
+        // i7-13620H: TjMax 100 °C, readout 38 -> 62 °C; bit 31 is never set on this MSR.
+        assert_eq!(intel_package_temp(38 << 16, 100.0), Some(62.0));
+        assert_eq!(intel_package_temp((38 << 16) | 0x8000_0000, 100.0), Some(62.0));
+        assert_eq!(intel_package_temp(0, 100.0), Some(100.0));
     }
 
     #[test]

@@ -144,7 +144,9 @@ pub struct Settings {
     pub overlay_hz: u32,
     pub sensor_interval_ms: u32,
     pub toggle_hotkey: Hotkey,
-    pub selected_gpu: usize,
+    /// Adapter index for `gpu.*`; `None` = automatic (the discrete GPU). Stored under a new
+    /// key: 0.1.x saved `selected_gpu: 0` by default, which is the iGPU on laptops.
+    pub gpu: Option<usize>,
     /// Provider sensor id used for `cpu.temp` (`None` = automatic).
     pub cpu_temp_sensor: Option<String>,
     pub minimize_to_tray: bool,
@@ -159,6 +161,10 @@ pub struct Settings {
     pub show_reference: bool,
     /// Resizing on the canvas scales the contents (text size, spacing, line widths) with the box.
     pub scale_content: bool,
+    /// Look for a new FrameKit release on GitHub at start (and every few hours).
+    pub check_updates: bool,
+    /// A release the user chose to skip (its tag).
+    pub skipped_update: Option<String>,
 }
 
 impl Default for Settings {
@@ -178,7 +184,7 @@ impl Default for Settings {
                 modifiers: 2 | 4,
                 vk: 0x79, // F10
             },
-            selected_gpu: 0,
+            gpu: None,
             cpu_temp_sensor: None,
             minimize_to_tray: true,
             run_as_admin: true,
@@ -190,6 +196,8 @@ impl Default for Settings {
             grid_size: 8.0,
             show_reference: true,
             scale_content: true,
+            check_updates: true,
+            skipped_update: None,
         }
     }
 }

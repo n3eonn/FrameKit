@@ -136,6 +136,7 @@ pub struct Popover {
 pub enum Modal {
     Settings,
     Sensors,
+    Update,
 }
 
 pub struct Toast {
@@ -204,6 +205,10 @@ pub struct Editor {
     pub last_target_exe: String,
     pub last_hotkey_presses: u64,
     pub elevated_task: bool,
+    /// A newer release found by the update check.
+    pub update: Option<crate::update::Release>,
+    /// An update is being downloaded and installed.
+    pub updating: bool,
 }
 
 pub const MAX_UNDO: usize = 200;
@@ -279,6 +284,8 @@ impl Editor {
             last_target_exe: String::new(),
             last_hotkey_presses: 0,
             elevated_task: framekit_native::elevation::task_exists(),
+            update: None,
+            updating: false,
         };
         for p in problems {
             e.notify_error(format!("Skipped unreadable profile {p}"));
@@ -287,6 +294,7 @@ impl Editor {
         e.publish_doc();
         e.relayout();
         e.start_ticker(window, cx);
+        e.start_update_checks(window, cx);
         e
     }
 
@@ -842,7 +850,7 @@ impl Editor {
         }
         let mut c = self.shared.collector.write();
         c.interval_ms = s.sensor_interval_ms;
-        c.selected_gpu = s.selected_gpu;
+        c.selected_gpu = s.gpu;
         c.cpu_temp_sensor = s.cpu_temp_sensor.clone();
         c.enable_hwinfo = s.enable_hwinfo;
         c.enable_lhm = s.enable_lhm;

@@ -130,7 +130,31 @@ fn run(shared: Arc<Shared>) {
         let mut st = shared.collector_status.write();
         st.elevated = is_elevated();
         st.gpus = s.gpu.adapters.iter().map(|a| a.name.clone()).collect();
+        st.auto_gpu = s.gpu.preferred();
     }
+    // One diagnostics block per start, so a log from another PC shows what failed.
+    crate::util::log(format!(
+        "FrameKit {} start: elevated={} frames={:?} pawnio_driver={} pawnio_modules={}",
+        env!("CARGO_PKG_VERSION"),
+        is_elevated(),
+        s.etw_state,
+        crate::pawnio::driver_installed(),
+        crate::pawnio::modules_present()
+    ));
+    for a in &s.gpu.adapters {
+        crate::util::log(format!(
+            "  gpu{}: {} ({:?}, {} MB dedicated, nvml={:?})",
+            a.index,
+            a.name,
+            a.vendor,
+            a.dedicated / (1024 * 1024),
+            a.nvml_index
+        ));
+    }
+    if let Some(e) = s.gpu.nvml_error() {
+        crate::util::log(format!("  NVML unavailable: {e}"));
+    }
+    crate::util::log(format!("  automatic GPU: gpu{}", s.gpu.preferred()));
     while !shared.stopping() {
         let tick = now();
         frames_tick(&shared, &mut s, tick);
@@ -261,12 +285,16 @@ fn sample(shared: &Shared, s: &mut State, t: f64, cfg: &crate::CollectorConfig) 
     if s.pawn.is_none() && t >= s.pawn_retry {
         s.pawn_retry = t + 15.0;
         let name = s.work.texts.get("cpu.name").cloned().unwrap_or_default();
+        let before = s.pawn_status.clone();
         match crate::pawnio::CpuSensors::new(&name) {
             Ok(p) => {
                 s.pawn = Some(p);
                 s.pawn_status = Ok(());
             }
             Err(e) => s.pawn_status = Err(e),
+        }
+        if s.pawn_status != before {
+            crate::util::log(format!("PawnIO CPU sensors ({name}): {:?}", s.pawn_status));
         }
     }
     if let Some(p) = s.pawn.as_mut() {
@@ -376,7 +404,7 @@ fn sample(shared: &Shared, s: &mut State, t: f64, cfg: &crate::CollectorConfig) 
     // `gpu.*` aliases the selected adapter.
     s.work.values.retain(|k, _| !k.starts_with("gpu."));
     s.work.texts.retain(|k, _| !k.starts_with("gpu."));
-    let sel = cfg.selected_gpu.min(s.gpu.adapters.len().saturating_sub(1));
+    let sel = cfg.selected_gpu.filter(|i| *i < s.gpu.adapters.len()).unwrap_or_else(|| s.gpu.preferred());
     let pre = format!("gpu{sel}.");
     let aliased: Vec<(String, f64)> = s
         .work

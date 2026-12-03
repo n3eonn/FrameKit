@@ -88,7 +88,8 @@ pub struct OverlayStatus {
 #[derive(Clone, Debug)]
 pub struct CollectorConfig {
     pub interval_ms: u32,
-    pub selected_gpu: usize,
+    /// Adapter index for `gpu.*`; `None` = automatic (the discrete GPU).
+    pub selected_gpu: Option<usize>,
     pub cpu_temp_sensor: Option<String>,
     pub enable_hwinfo: bool,
     pub enable_lhm: bool,
@@ -98,7 +99,7 @@ impl Default for CollectorConfig {
     fn default() -> Self {
         Self {
             interval_ms: 500,
-            selected_gpu: 0,
+            selected_gpu: None,
             cpu_temp_sensor: None,
             enable_hwinfo: true,
             enable_lhm: true,
@@ -114,6 +115,8 @@ pub struct CollectorStatus {
     /// Processes that presented frames recently (pid, presents/s), busiest first.
     pub presenting: Vec<(u32, u32)>,
     pub gpus: Vec<String>,
+    /// The adapter automatic GPU selection uses.
+    pub auto_gpu: usize,
     pub hwinfo: Option<Availability>,
     pub lhm: Option<Availability>,
     /// `Ok(())` when PawnIO CPU sensors run, otherwise why not.

@@ -14,6 +14,7 @@ mod props;
 mod selftest;
 mod theme;
 mod ui;
+mod update;
 mod workspace;
 
 use std::borrow::Cow;
@@ -254,6 +255,8 @@ fn main() {
     if let Some(dir) = args.iter().position(|a| a == "--data-dir").and_then(|i| args.get(i + 1)) {
         util::set_app_dir(std::path::PathBuf::from(dir));
     }
+    // After a self-update: let the previous copy exit, then remove its exe.
+    update::finish_pending(&args);
     let settings = framekit_core::profile::Store::new(util::app_dir()).load_settings();
     let selftest = selftest_dir.is_some();
 
