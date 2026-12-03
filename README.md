@@ -20,16 +20,19 @@ No Electron, webviews or C#, and nothing is injected into game processes.
 
 ## Download and install
 
-1. Download `FrameKit.exe` from the [latest release](https://github.com/N3EONN/FrameKit/releases/latest).
-   It is a single portable file; there is no installer. Put it anywhere, for example in
-   `%LOCALAPPDATA%\Programs\FrameKit`.
-2. Start it. The executable is not code-signed, so Windows SmartScreen may show *"Windows protected your
-   PC"* on the first start: click **More info → Run anyway**.
-3. FrameKit asks for administrator rights (UAC). They are needed for FPS/frametimes and CPU
+1. Download **`FrameKit-Setup.exe`** from the [latest release](https://github.com/N3EONN/FrameKit/releases/latest)
+   and run it. It installs FrameKit for your Windows account into `%LOCALAPPDATA%\Programs\FrameKit` (no
+   administrator rights needed), adds Start Menu and desktop shortcuts and an entry under
+   **Settings → Apps**. The setup is not code-signed, so Windows SmartScreen may show *"Windows protected
+   your PC"*: click **More info → Run anyway**.
+2. Start FrameKit. It asks for administrator rights (UAC). They are needed for FPS/frametimes and CPU
    temperature/power. Everything else also works without them; see [docs/PERMISSIONS.md](docs/PERMISSIONS.md).
 
+Prefer no installation? The release also has the portable `FrameKit.exe`: put it anywhere and start it.
+
 Requirements: Windows 10 or 11 (x64) and a DirectX 11 capable GPU. Settings, profiles and the log live in
-`%APPDATA%\FrameKit`. To uninstall, delete the exe and that folder.
+`%APPDATA%\FrameKit`. To uninstall, use **Settings → Apps → FrameKit → Uninstall** (it asks whether to
+keep your profiles and settings); for the portable exe, delete it and that folder.
 
 FrameKit checks this repository's releases at start and asks before updating (Settings → Updates). An update
 downloads the new `FrameKit.exe`, verifies its published SHA-256, replaces the old file and restarts.
@@ -102,6 +105,7 @@ cargo run --release -p framekit
 | `crates/core` | Platform-independent model: document tree, layout engine, display list, metrics, expressions, frame statistics, presets, profiles. Fully unit tested. |
 | `crates/native` | Windows layer: sensor collectors, ETW frame capture, window tracking, DirectWrite measuring, the Direct2D/DirectComposition overlay. |
 | `app` | The GPUI editor (`FrameKit.exe`). |
+| `installer` | `FrameKit-Setup.exe`: per-user installer that embeds the release `FrameKit.exe`. |
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/SENSORS.md](docs/SENSORS.md),
 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md), [docs/PERMISSIONS.md](docs/PERMISSIONS.md) and
@@ -114,6 +118,15 @@ cargo fmt --all
 cargo clippy --workspace --all-targets
 cargo test --workspace
 cargo build --release
+```
+
+Release files (the setup embeds the FrameKit.exe named by `FRAMEKIT_SETUP_PAYLOAD`; without it the
+setup is built empty and only reports that):
+
+```powershell
+cargo build --release -p framekit --target-dir target/dist-build
+$env:FRAMEKIT_SETUP_PAYLOAD = "target\dist-build\release\FrameKit.exe"
+cargo build --release -p framekit-setup --target-dir target/dist-build
 ```
 
 The app icon (exe, window, taskbar, tray) and the toolbar mark are generated from

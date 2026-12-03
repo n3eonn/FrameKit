@@ -186,6 +186,7 @@ pub fn install(r: &Release) -> Result<PathBuf, String> {
         let _ = std::fs::remove_file(&new);
         return Err(format!("Could not replace {}: {e}", exe.display()));
     }
+    crate::uninstall::record_version(&exe, &version_label(r.version));
     framekit_native::util::log(format!("updated to {} ({})", r.tag, exe.display()));
     Ok(exe)
 }

@@ -2,6 +2,7 @@
 //!
 //!   FrameKit.exe               start (or bring up the running copy)
 //!   FrameKit.exe --tray        start in the tray
+//!   FrameKit.exe --uninstall   remove an installation made by FrameKit-Setup.exe
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -14,6 +15,7 @@ mod props;
 mod selftest;
 mod theme;
 mod ui;
+mod uninstall;
 mod update;
 mod workspace;
 
@@ -255,6 +257,11 @@ fn main() {
     if let Some(dir) = args.iter().position(|a| a == "--data-dir").and_then(|i| args.get(i + 1)) {
         util::set_app_dir(std::path::PathBuf::from(dir));
     }
+    // Settings → Apps → Uninstall (registered by FrameKit-Setup.exe).
+    if args.iter().any(|a| a == "--uninstall") {
+        uninstall::run(&args);
+        return;
+    }
     // After a self-update: let the previous copy exit, then remove its exe.
     update::finish_pending(&args);
     let settings = framekit_core::profile::Store::new(util::app_dir()).load_settings();
@@ -396,7 +403,7 @@ fn main() {
 
 /// True if another FrameKit instance holds the single-instance mutex (access denied also
 /// means it exists, owned by an elevated copy).
-fn instance_running() -> bool {
+pub(crate) fn instance_running() -> bool {
     use windows::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
     match unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, w!("Local\\FrameKit.SingleInstance")) } {
         Ok(h) => {
