@@ -11,7 +11,7 @@ use framekit_core::format::format_duration;
 use framekit_core::frames::FrameAnalyzer;
 use framekit_core::metrics::{Availability, Category, SensorInfo, Telemetry, Unit, FRAME_HISTORY_CAP};
 
-use crate::etw::{EtwState, FrameCapture, PresentEvent, PresentFilter};
+use crate::etw::{EtwState, FrameCapture, PresentEvent, PresentFilter, PresentSource};
 use crate::gpu::GpuCollector;
 use crate::perf::SelfPerf;
 use crate::providers::{self, HwInfo, Kind, Lhm, Reading};
@@ -68,6 +68,8 @@ struct State {
     counts: HashMap<u32, (u32, u32)>,
     rate_acc: HashMap<u32, (u32, u32)>,
     rate_t: f64,
+    /// Target present events by source since the last status write (DXGI, D3D9, DxgKrnl).
+    source_acc: [u64; 3],
     presents: Vec<f64>,
     target_pid: u32,
     session_start: f64,
@@ -116,6 +118,7 @@ fn run(shared: Arc<Shared>) {
         counts: HashMap::new(),
         rate_acc: HashMap::new(),
         rate_t: t0,
+        source_acc: [0; 3],
         presents: Vec::new(),
         target_pid: 0,
         session_start: t0,
@@ -131,6 +134,20 @@ fn run(shared: Arc<Shared>) {
         st.elevated = is_elevated();
         st.gpus = s.gpu.adapters.iter().map(|a| a.name.clone()).collect();
         st.auto_gpu = s.gpu.preferred();
+        st.gpu_details = s
+            .gpu
+            .adapters
+            .iter()
+            .map(|a| {
+                format!(
+                    "{:?}, {} MB dedicated, NVML {}",
+                    a.vendor,
+                    a.dedicated / (1024 * 1024),
+                    a.nvml_index.map_or("no".to_string(), |i| format!("#{i}"))
+                )
+            })
+            .collect();
+        st.nvml_error = s.gpu.nvml_error().map(str::to_string);
     }
     // One diagnostics block per start, so a log from another PC shows what failed.
     crate::util::log(format!(
@@ -198,6 +215,13 @@ fn frames_tick(shared: &Shared, s: &mut State, t: f64) {
     let Some(etw) = s.etw.as_ref() else { return };
     etw.set_target(pid);
     etw.drain(&mut s.events, &mut s.counts);
+    for e in &s.events {
+        s.source_acc[match e.source {
+            PresentSource::Dxgi => 0,
+            PresentSource::D3d9 => 1,
+            PresentSource::Kernel => 2,
+        }] += 1;
+    }
     for (p, (rt, k)) in s.counts.drain() {
         let acc = s.rate_acc.entry(p).or_insert((0, 0));
         acc.0 += rt;
@@ -214,7 +238,14 @@ fn frames_tick(shared: &Shared, s: &mut State, t: f64) {
             .collect();
         v.sort_by_key(|p| std::cmp::Reverse(p.1));
         v.truncate(16);
-        shared.collector_status.write().presenting = v;
+        {
+            let mut st = shared.collector_status.write();
+            st.presenting = v;
+            for (total, n) in st.present_sources.iter_mut().zip(s.source_acc) {
+                *total += n;
+            }
+        }
+        s.source_acc = [0; 3];
         s.rate_t = t;
     }
     s.events.sort_by(|a, b| a.t.total_cmp(&b.t));

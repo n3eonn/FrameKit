@@ -115,8 +115,15 @@ pub struct CollectorStatus {
     /// Processes that presented frames recently (pid, presents/s), busiest first.
     pub presenting: Vec<(u32, u32)>,
     pub gpus: Vec<String>,
+    /// One line per adapter for diagnostics: vendor, dedicated memory, NVML index.
+    pub gpu_details: Vec<String>,
+    /// Why NVML (NVIDIA sensors) is unavailable, if it is.
+    pub nvml_error: Option<String>,
     /// The adapter automatic GPU selection uses.
     pub auto_gpu: usize,
+    /// Present events received from the overlay targets this run, by provider:
+    /// DXGI, D3D9, DxgKrnl.
+    pub present_sources: [u64; 3],
     pub hwinfo: Option<Availability>,
     pub lhm: Option<Availability>,
     /// `Ok(())` when PawnIO CPU sensors run, otherwise why not.

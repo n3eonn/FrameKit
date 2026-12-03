@@ -165,6 +165,10 @@ pub struct Settings {
     pub check_updates: bool,
     /// A release the user chose to skip (its tag).
     pub skipped_update: Option<String>,
+    /// Opt-in: offer to send a hardware compatibility report (never sent automatically).
+    pub share_diagnostics: bool,
+    /// The problems FrameKit last suggested a report for (asked once per set of problems).
+    pub diagnostics_prompted: Option<String>,
 }
 
 impl Default for Settings {
@@ -198,6 +202,8 @@ impl Default for Settings {
             scale_content: true,
             check_updates: true,
             skipped_update: None,
+            share_diagnostics: false,
+            diagnostics_prompted: None,
         }
     }
 }

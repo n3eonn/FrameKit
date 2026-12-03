@@ -37,6 +37,12 @@ keep your profiles and settings); for the portable exe, delete it and that folde
 FrameKit checks this repository's releases at start and asks before updating (Settings → Updates). An update
 downloads the new `FrameKit.exe`, verifies its published SHA-256, replaces the old file and restarts.
 
+**Hardware reports (opt-in).** If FPS or a sensor doesn't work on your PC, turn on Settings → Diagnostics.
+FrameKit then suggests a report when it finds such a problem (or click **View report…**). The report lists
+FrameKit's version, the Windows build, the PC model, CPU, GPUs and which sensors and FPS sources work. It
+contains no user, computer or window names and no file paths. Nothing is sent automatically: **Send on
+GitHub** opens a new issue in your browser with the report on the clipboard, and you submit it yourself.
+
 ## Quick start
 
 1. Pick a game in the toolbar's target dropdown, or leave **Auto-detect game** on.

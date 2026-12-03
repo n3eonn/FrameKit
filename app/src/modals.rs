@@ -211,12 +211,129 @@ impl Editor {
             .into_any_element()
     }
 
+    fn diagnostics_facts(&self) -> crate::diagnostics::Facts {
+        let cs = self.shared.collector_status.read().clone();
+        let st = self.shared.status.read().clone();
+        let tel = self.shared.telemetry.read();
+        crate::diagnostics::gather(&cs, &st, &tel, &self.settings)
+    }
+
+    /// Builds the report from the current state and shows it.
+    pub fn open_diagnostics(&mut self, reason: Option<String>, cx: &mut Context<Self>) {
+        self.diag_report = Some(crate::diagnostics::render(&self.diagnostics_facts()));
+        self.diag_reason = reason;
+        self.modal = Some(Modal::Diagnostics);
+        cx.notify();
+    }
+
+    /// With the opt-in on: a few minutes after start and then every 10 minutes, looks for
+    /// sensors FrameKit could not read and suggests a report once per set of problems.
+    pub fn start_diagnostics_watch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::env::args().any(|a| a == "--selftest") {
+            return;
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            let mut wait = std::time::Duration::from_secs(180);
+            loop {
+                cx.background_executor().timer(wait).await;
+                wait = std::time::Duration::from_secs(600);
+                let alive = this.update(cx, |e, cx| {
+                    if !e.settings.share_diagnostics || e.modal.is_some() {
+                        return;
+                    }
+                    let problems = crate::diagnostics::prompt_problems(&e.diagnostics_facts());
+                    if problems.is_empty() {
+                        return;
+                    }
+                    let key = format!("{} {}", env!("CARGO_PKG_VERSION"), problems.join(", "));
+                    if e.settings.diagnostics_prompted.as_deref() == Some(key.as_str()) {
+                        return;
+                    }
+                    e.settings.diagnostics_prompted = Some(key);
+                    e.settings_changed(cx);
+                    e.open_diagnostics(Some(format!("FrameKit could not read {} on this PC.", problems.join(", "))), cx);
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn copy_diagnostics(&mut self, cx: &mut Context<Self>) -> Option<crate::diagnostics::Report> {
+        let r = self.diag_report.clone()?;
+        cx.write_to_clipboard(ClipboardItem::new_string(r.full.clone()));
+        if let Err(err) = crate::diagnostics::save(&r) {
+            framekit_native::util::log(format!("could not save diagnostics.md: {err}"));
+        }
+        Some(r)
+    }
+
+    fn diagnostics_body(&mut self, p: Pal, cx: &mut Context<Self>) -> AnyElement {
+        let Some(r) = self.diag_report.clone() else {
+            return div().p(px(16.)).child("No report.").into_any_element();
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .p(px(16.))
+            .when_some(self.diag_reason.clone(), |d, reason| {
+                d.child(div().text_size(px(13.)).text_color(p.warn).child(reason)).child(
+                    div()
+                        .text_size(px(12.))
+                        .child("Sending this report helps add support for this hardware. Nothing is sent unless you submit it."),
+                )
+            })
+            .child(div().text_size(px(12.)).text_color(p.muted).child(
+                "\"Send on GitHub\" copies the report below and opens a new issue in your browser. Paste the report there (Ctrl+V), add what doesn't work, and click Submit. It contains no user, computer or window names and no file paths.",
+            ))
+            .child(
+                div()
+                    .id("diag-text")
+                    .max_h(px(320.))
+                    .overflow_y_scroll()
+                    .p(px(8.))
+                    .rounded(px(4.))
+                    .bg(p.raised)
+                    .font_family(MONO)
+                    .text_size(px(10.))
+                    .text_color(p.muted)
+                    .child(format!("{}\n\n{}", r.title, r.full)),
+            )
+            .child(
+                hstack()
+                    .gap(px(8.))
+                    .child(button("diag-send", "Send on GitHub", p, true, cx, |e, _, cx| {
+                        if let Some(r) = e.copy_diagnostics(cx) {
+                            cx.open_url(&crate::diagnostics::issue_url(&r));
+                            e.modal = None;
+                            e.notify("Opened a new GitHub issue. The report is on the clipboard: paste it into the issue (Ctrl+V), then click Submit.");
+                        }
+                        cx.notify();
+                    }))
+                    .child(button("diag-copy", "Copy report", p, false, cx, |e, _, cx| {
+                        if e.copy_diagnostics(cx).is_some() {
+                            e.notify("Report copied to the clipboard.");
+                        }
+                        cx.notify();
+                    }))
+                    .child(button("diag-close", "Not now", p, false, cx, |e, _, cx| {
+                        e.modal = None;
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
+    }
+
     pub fn render_modal(&mut self, p: Pal, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let m = self.modal?;
         let (title, body, width) = match m {
             Modal::Settings => ("Settings", self.settings_body(p, cx), 560.),
             Modal::Sensors => ("Sensor browser", self.sensors_body(p, window, cx), 900.),
             Modal::Update => ("Update available", self.update_body(p, cx), 480.),
+            Modal::Diagnostics => ("Hardware report", self.diagnostics_body(p, cx), 620.),
         };
         Some(
             div()
@@ -564,6 +681,30 @@ impl Editor {
                         }
                     },
                 ))),
+        );
+
+        // Diagnostics (opt-in)
+        col = col.child(
+            section("Diagnostics", p)
+                .child(
+                    row("Help", p)
+                        .child(toggle("s-diag", s.share_diagnostics, p, cx, |e, on, _, cx| {
+                            e.settings.share_diagnostics = on;
+                            e.settings_changed(cx);
+                        }))
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(p.dim)
+                                .child("Suggest a hardware report when a sensor or FPS doesn't work on this PC"),
+                        ),
+                )
+                .child(div().text_size(px(10.)).text_color(p.dim).child(
+                    "The report lists FrameKit's version, Windows build, PC model, CPU, GPUs and which sensors and FPS sources work. It is never sent automatically: you review it and submit it as a GitHub issue yourself. No names or file paths are included.",
+                ))
+                .when(s.share_diagnostics, |d| {
+                    d.child(hstack().child(button("diag-open", "View report…", p, false, cx, |e, _, cx| e.open_diagnostics(None, cx))))
+                }),
         );
 
         // Appearance

@@ -137,6 +137,7 @@ pub enum Modal {
     Settings,
     Sensors,
     Update,
+    Diagnostics,
 }
 
 pub struct Toast {
@@ -209,6 +210,9 @@ pub struct Editor {
     pub update: Option<crate::update::Release>,
     /// An update is being downloaded and installed.
     pub updating: bool,
+    /// The hardware report shown in the Diagnostics dialog, and why it was suggested.
+    pub diag_report: Option<crate::diagnostics::Report>,
+    pub diag_reason: Option<String>,
 }
 
 pub const MAX_UNDO: usize = 200;
@@ -286,6 +290,8 @@ impl Editor {
             elevated_task: framekit_native::elevation::task_exists(),
             update: None,
             updating: false,
+            diag_report: None,
+            diag_reason: None,
         };
         for p in problems {
             e.notify_error(format!("Skipped unreadable profile {p}"));
@@ -295,6 +301,7 @@ impl Editor {
         e.relayout();
         e.start_ticker(window, cx);
         e.start_update_checks(window, cx);
+        e.start_diagnostics_watch(window, cx);
         e
     }
 
