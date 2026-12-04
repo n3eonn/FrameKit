@@ -44,6 +44,17 @@ impl Render for DragPreview {
 const HANDLE: f32 = 7.0;
 const SNAP_PX: f32 = 6.0;
 
+/// Zoom and pan that center a `dw` x `dh` document in a canvas of `size`, with a margin.
+/// None while the canvas is too small to fit into (e.g. before the first layout).
+pub(crate) fn fit_view(size: Size<Pixels>, dw: f32, dh: f32) -> Option<(f32, (f32, f32))> {
+    let (bw, bh) = (f32::from(size.width), f32::from(size.height));
+    if bw < 50.0 || bh < 50.0 || dw <= 0.0 || dh <= 0.0 {
+        return None;
+    }
+    let z = ((bw - 80.0) / dw).min((bh - 80.0) / dh).clamp(0.05, 4.0);
+    Some((z, ((bw - dw * z) / 2.0, (bh - dh * z) / 2.0)))
+}
+
 impl Editor {
     pub fn view(&self) -> View {
         let b = self.canvas_bounds.get();
@@ -53,20 +64,26 @@ impl Editor {
         }
     }
 
+    /// Fits the document into the canvas, and keeps it fitted while the canvas resizes
+    /// (window maximized, fullscreen, preview toggled) until the user zooms or pans.
     pub fn fit(&mut self) {
         let b = self.canvas_bounds.get();
-        let (bw, bh) = (f32::from(b.size.width), f32::from(b.size.height));
-        if bw < 50.0 || bh < 50.0 {
-            return;
+        if let Some((z, pan)) = fit_view(b.size, self.doc().width, self.doc().height) {
+            self.zoom = z;
+            self.pan = pan;
+            self.fit_pending = false;
         }
-        let (dw, dh) = (self.doc().width, self.doc().height);
-        let z = ((bw - 80.0) / dw).min((bh - 80.0) / dh).clamp(0.05, 4.0);
-        self.zoom = z;
-        self.pan = ((bw - dw * z) / 2.0, (bh - dh * z) / 2.0);
+        self.auto_fit = true;
+    }
+
+    /// The user took control of the view: stop refitting it when the canvas resizes.
+    pub fn manual_view(&mut self) {
+        self.auto_fit = false;
         self.fit_pending = false;
     }
 
     pub fn zoom_at(&mut self, factor: f32, at: Point<Pixels>) {
+        self.manual_view();
         let v = self.view();
         let (dx, dy) = v.to_doc(at);
         let z = (self.zoom * factor).clamp(0.05, 8.0);
@@ -280,6 +297,7 @@ impl Editor {
         let grid = self.settings.snap_to_grid.then_some(self.settings.grid_size);
         match drag {
             Drag::Pan { start, pan } => {
+                self.manual_view();
                 self.pan = (pan.0 + f32::from(pos.x - start.x), pan.1 + f32::from(pos.y - start.y));
             }
             Drag::Marquee { start, base, .. } => {
@@ -560,8 +578,10 @@ impl Editor {
             let f = (1.0 + f32::from(d.y) * 0.0025).clamp(0.5, 2.0);
             self.zoom_at(f, ev.position);
         } else if ev.modifiers.shift {
+            self.manual_view();
             self.pan.0 += f32::from(d.y);
         } else {
+            self.manual_view();
             self.pan.0 += f32::from(d.x);
             self.pan.1 += f32::from(d.y);
         }
@@ -598,6 +618,7 @@ impl Editor {
         let images = self.images.clone();
         let bounds_cell = self.canvas_bounds.clone();
         let (pan, zoom) = (self.pan, self.zoom);
+        let auto_fit = self.auto_fit || self.fit_pending;
         let preview = self.preview;
         let sel_rects: Vec<(Rect, bool)> = self
             .selection
@@ -666,12 +687,49 @@ impl Editor {
         let entity = cx.entity().downgrade();
         let (dw, dh) = (doc.width, doc.height);
 
+        let view_entity = entity.clone();
         let cnv = canvas(
-            move |bounds, _, _| {
-                bounds_cell.set(bounds);
-                bounds
+            // Settle the view from this frame's real canvas bounds. The pan/zoom captured
+            // during render were computed against the previous frame's size, which is stale
+            // on the first frames after startup and whenever the window is resized,
+            // maximized or made fullscreen.
+            move |bounds, _, cx| {
+                let old = bounds_cell.replace(bounds).size;
+                let fitted = if auto_fit { fit_view(bounds.size, dw, dh) } else { None };
+                let (new_zoom, new_pan) = match fitted {
+                    Some(v) => v,
+                    // Both sizes must be usable, so a collapse to 0 (minimized) and the
+                    // restore are both skipped and the view comes back unchanged.
+                    None if !auto_fit && old != bounds.size && old.width.min(old.height) >= px(50.) && bounds.size.width.min(bounds.size.height) >= px(50.) => {
+                        // Manual view: keep the same document point in the middle of the canvas.
+                        let dx = f32::from(bounds.size.width - old.width) / 2.0;
+                        let dy = f32::from(bounds.size.height - old.height) / 2.0;
+                        (zoom, (pan.0 + dx, pan.1 + dy))
+                    }
+                    None => (zoom, pan),
+                };
+                let moved = (new_zoom - zoom).abs() > 1e-4 || (new_pan.0 - pan.0).abs() > 0.01 || (new_pan.1 - pan.1).abs() > 0.01;
+                if moved || fitted.is_some() {
+                    // Keep the editor (hit testing, zoom label) in step with what is painted.
+                    let _ = view_entity.update(cx, |e, _| {
+                        e.zoom = new_zoom;
+                        e.pan = new_pan;
+                        if fitted.is_some() {
+                            e.fit_pending = false;
+                        }
+                    });
+                }
+                if moved {
+                    // Re-render the rest of the UI (zoom %) once this frame is done. Only when
+                    // something changed, so a settled view does not redraw forever.
+                    let ent = view_entity.clone();
+                    cx.defer(move |cx| {
+                        let _ = ent.update(cx, |_, cx| cx.notify());
+                    });
+                }
+                (new_pan, new_zoom)
             },
-            move |bounds, _, window, cx| {
+            move |bounds, (pan, zoom), window, cx| {
                 let v = View {
                     origin: point(bounds.origin.x + px(pan.0), bounds.origin.y + px(pan.1)),
                     zoom,

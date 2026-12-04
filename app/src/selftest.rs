@@ -128,6 +128,7 @@ fn readme_shots(view: Entity<Editor>, dir: String, window: &mut Window, cx: &mut
             // 1. Detailed preset, zoomed in, with a card selected.
             let _ = view.update_in(cx, |e, w, cx| {
                 setup(e, LayoutPreset::Detailed, w, cx);
+                e.manual_view();
                 e.zoom = 0.72;
                 e.pan = (28.0, 24.0);
                 if let Some(card) = find(e, "GPU card") {
@@ -148,6 +149,7 @@ fn readme_shots(view: Entity<Editor>, dir: String, window: &mut Window, cx: &mut
             });
             let center = |e: &mut Editor, x: f32, y: f32, z: f32| {
                 let b = e.canvas_bounds.get();
+                e.manual_view();
                 e.zoom = z;
                 e.pan = (f32::from(b.size.width) / 2.0 - x * z, f32::from(b.size.height) / 2.0 - y * z);
             };
@@ -193,6 +195,20 @@ pub fn run(view: Entity<Editor>, dir: String, window: &mut Window, cx: &mut App)
             let exec = cx.background_executor().clone();
             let wait = move |ms: u64| exec.timer(Duration::from_millis(ms));
             wait(1500).await;
+            // 0. At startup the canvas is fitted to the window's real size (no explicit fit).
+            let fitted = |e: &Editor| {
+                let b = e.canvas_bounds.get();
+                match crate::canvas::fit_view(b.size, e.doc().width, e.doc().height) {
+                    Some((z, (px_, py_))) => {
+                        let good = (e.zoom - z).abs() < 1e-3 && (e.pan.0 - px_).abs() < 0.5 && (e.pan.1 - py_).abs() < 0.5;
+                        (good, format!("canvas {:?}, zoom {:.3} vs {z:.3}", b.size, e.zoom))
+                    }
+                    None => (false, format!("canvas too small {:?}", b.size)),
+                }
+            };
+            if let Ok((good, msg)) = view.update_in(cx, |e, _, _| fitted(e)) {
+                check!(good, "view is fitted at startup ({msg})");
+            }
             // Start from a known layout.
             let _ = view.update_in(cx, |e, w, cx| {
                 e.new_profile(framekit_core::presets::LayoutPreset::Detailed, w, cx);
@@ -458,6 +474,56 @@ pub fn run(view: Entity<Editor>, dir: String, window: &mut Window, cx: &mut App)
             if let Ok((rev, same)) = r {
                 check!(rev > 5 && same, "overlay config mirrors the edited document (rev {rev})");
             }
+
+            // 12. The fitted view follows the window: resize, fullscreen, and back. A manual
+            //     zoom is kept (same zoom, same document point in the middle).
+            let original = view.update_in(cx, |e, w, cx| {
+                e.select(vec![], w, cx);
+                e.fit();
+                cx.notify();
+                w.viewport_size()
+            });
+            let original = original.unwrap_or(size(px(1400.), px(900.)));
+            for (name, target) in [("smaller", size(px(1000.), px(700.))), ("larger", size(px(1700.), px(1050.)))] {
+                let _ = view.update_in(cx, |_, w, _| w.resize(target));
+                wait(700).await;
+                if let Ok((good, msg)) = view.update_in(cx, |e, _, _| fitted(e)) {
+                    check!(good, "fitted view follows a {name} window ({msg})");
+                }
+            }
+            let _ = view.update_in(cx, |_, w, _| w.toggle_fullscreen());
+            wait(1200).await;
+            if let Ok((good, msg)) = view.update_in(cx, |e, w, _| {
+                let (good, msg) = fitted(e);
+                (good, format!("{msg}, fullscreen {}", w.is_fullscreen()))
+            }) {
+                check!(good, "fitted view follows fullscreen ({msg})");
+            }
+            let _ = writeln!(log, "screenshot {}", shot(&dir, "09-fullscreen"));
+            let _ = view.update_in(cx, |_, w, _| w.toggle_fullscreen());
+            wait(1200).await;
+            if let Ok((good, msg)) = view.update_in(cx, |e, _, _| fitted(e)) {
+                check!(good, "fitted view follows leaving fullscreen ({msg})");
+            }
+            let manual = view.update_in(cx, |e, _, _| {
+                let c = e.canvas_bounds.get().center();
+                e.zoom_at(1.25, c);
+                (e.zoom, e.view().to_doc(e.canvas_bounds.get().center()))
+            });
+            let _ = view.update_in(cx, |_, w, _| w.resize(size(px(1000.), px(700.))));
+            wait(700).await;
+            if let (Ok((z0, c0)), Ok((z1, c1))) = (manual, view.update_in(cx, |e, _, _| (e.zoom, e.view().to_doc(e.canvas_bounds.get().center())))) {
+                check!(
+                    (z0 - z1).abs() < 1e-4 && (c0.0 - c1.0).abs() < 1.0 && (c0.1 - c1.1).abs() < 1.0,
+                    "manual zoom survives a resize, centered (zoom {z0}->{z1}, center {c0:?}->{c1:?})"
+                );
+            }
+            let _ = view.update_in(cx, |e, w, cx| {
+                w.resize(original);
+                e.fit();
+                cx.notify();
+            });
+            wait(500).await;
 
             // Clean up the test profile.
             let _ = view.update_in(cx, |e, w, cx| {

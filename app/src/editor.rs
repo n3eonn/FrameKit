@@ -170,6 +170,8 @@ pub struct Editor {
     pub zoom: f32,
     pub pan: (f32, f32),
     pub fit_pending: bool,
+    /// Refit the view whenever the canvas size changes (until the user zooms or pans).
+    pub auto_fit: bool,
     pub canvas_bounds: Rc<Cell<Bounds<Pixels>>>,
     pub drag: Option<Drag>,
     pub drag_layout: Option<LayoutResult>,
@@ -255,6 +257,7 @@ impl Editor {
             zoom: 0.5,
             pan: (40.0, 40.0),
             fit_pending: true,
+            auto_fit: true,
             canvas_bounds: Rc::new(Cell::new(Bounds::default())),
             drag: None,
             drag_layout: None,
