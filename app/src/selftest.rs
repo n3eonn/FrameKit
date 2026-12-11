@@ -509,6 +509,72 @@ pub fn run(view: Entity<Editor>, dir: String, window: &mut Window, cx: &mut App)
             });
             check!(back.ok() == Some(EditorTheme::Dark), "editor theme switches and back");
 
+            // 9a". Window state, UI scale, live style preview, command palette.
+            let tracked = view.update_in(cx, |e, _, _| e.settings.window.is_some());
+            check!(tracked.unwrap_or(false), "the window position and size are tracked for the next start");
+            let _ = view.update_in(cx, |e, _, cx| {
+                e.set_ui_scale(1.3, cx);
+                e.modal = Some(Modal::Settings);
+                cx.notify();
+            });
+            wait(500).await;
+            let _ = writeln!(log, "screenshot {}", shot(&dir, "07u-scale-130"));
+            let _ = view.update_in(cx, |e, _, cx| {
+                e.modal = None;
+                cx.notify();
+            });
+            wait(400).await;
+            let _ = writeln!(log, "screenshot {}", shot(&dir, "07u-editor-scale-130"));
+            let _ = view.update_in(cx, |e, _, cx| e.set_ui_scale(1.0, cx));
+            let preview = view.update_in(cx, |e, _, cx| {
+                let before = e.doc().clone();
+                e.popover = Some(Popover {
+                    kind: PopKind::OverlayStyle,
+                    at: point(px(300.), px(44.)),
+                });
+                e.style_preview = Some(framekit_core::styles::OverlayStyle::Sunset);
+                cx.notify();
+                before
+            });
+            wait(500).await;
+            let _ = writeln!(log, "screenshot {}", shot(&dir, "05p-style-preview"));
+            if let Ok(before) = preview {
+                let same = view.update_in(cx, |e, _, cx| {
+                    e.popover = None;
+                    cx.notify();
+                    *e.doc() == before
+                });
+                check!(same.unwrap_or(false), "previewing an overlay style does not change the document");
+            }
+            let _ = cx.update(|w, cx| {
+                w.dispatch_keystroke(gpui_kit::Keystroke::parse("ctrl-k").unwrap(), cx);
+            });
+            wait(400).await;
+            let open = view.update_in(cx, |e, _, _| e.modal == Some(Modal::Palette));
+            check!(open.unwrap_or(false), "Ctrl+K opens the command palette");
+            let _ = writeln!(log, "screenshot {}", shot(&dir, "10-palette"));
+            let before = view.update_in(cx, |e, w, cx| {
+                let b = e.doc().clone();
+                let input = e.input("search_palette", w, cx);
+                input.update(cx, |s, cx| s.set_value("restyle neon", w, cx));
+                cx.notify();
+                b
+            });
+            wait(400).await;
+            let _ = writeln!(log, "screenshot {}", shot(&dir, "10-palette-search"));
+            let _ = cx.update(|w, cx| {
+                w.dispatch_keystroke(gpui_kit::Keystroke::parse("enter").unwrap(), cx);
+            });
+            wait(400).await;
+            if let Ok(before) = before {
+                let r = view.update_in(cx, |e, _, _| (e.modal.is_none(), *e.doc() != before));
+                check!(
+                    r.map(|(closed, changed)| closed && changed).unwrap_or(false),
+                    "palette: typing a command and pressing Enter runs it"
+                );
+                let _ = view.update_in(cx, |e, w, cx| e.undo(w, cx));
+            }
+
             // 9a'. Overlay style: one undo step restores the document exactly.
             let styled = view.update_in(cx, |e, w, cx| {
                 let before = e.doc().clone();

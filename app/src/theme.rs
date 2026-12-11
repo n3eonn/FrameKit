@@ -164,7 +164,7 @@ pub fn apply(theme: EditorTheme, accent: Color, cx: &mut App) {
     let p = Pal::new(theme, accent);
     Theme::update(cx, |t| {
         t.font_family = SANS.into();
-        t.font_size = gpui_kit::px(12.);
+        t.font_size = gpui_kit::px(12. * crate::ui::scale());
         t.background = p.bg;
         t.foreground = p.text;
         t.muted_foreground = p.muted;

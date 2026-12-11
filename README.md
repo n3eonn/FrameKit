@@ -96,6 +96,8 @@ in exact-fullscreen windows (e.g. Minecraft) need a windowed mode; see
   See [docs/SENSORS.md](docs/SENSORS.md#benchmark-recordings).
 - **Themes**: four editor themes (Dark, Midnight, Graphite, Light) with accent presets, and seven one-click
   overlay styles that restyle a whole profile (undoable). See [docs/THEMES.md](docs/THEMES.md).
+- **Command palette**: Ctrl+K searches every action. The editor remembers its window position and offers a UI size
+  setting (85–150 %). Hover an overlay style to preview it before applying.
 - **Shortcuts**: F1 shows every keyboard shortcut; destructive actions (delete profile, reset settings) ask first.
 - **Sensor browser**: every sensor with its source API, device, live value, unit and availability
   (with the reason when unavailable). Choose the GPU and the CPU temperature sensor in Settings.

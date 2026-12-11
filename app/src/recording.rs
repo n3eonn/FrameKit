@@ -122,19 +122,19 @@ impl Editor {
             .id("record")
             .flex()
             .items_center()
-            .gap(px(6.))
-            .h(px(28.))
-            .px(px(10.))
-            .rounded(px(4.))
+            .gap(sp(6.))
+            .h(sp(28.))
+            .px(sp(10.))
+            .rounded(sp(4.))
             .cursor_pointer()
-            .text_size(px(12.))
+            .text_size(sp(12.))
             .border_1()
             .map(|d| match elapsed {
                 Some(secs) => d
                     .bg(p.danger.opacity(0.16))
                     .border_color(p.danger)
                     .text_color(p.text)
-                    .child(div().size(px(8.)).rounded(px(4.)).bg(p.danger))
+                    .child(div().size(sp(8.)).rounded(sp(4.)).bg(p.danger))
                     .child(div().font_family(MONO).child(format_duration(secs))),
                 None => d
                     .bg(p.raised)
@@ -150,25 +150,25 @@ impl Editor {
 
     pub fn recording_body(&mut self, p: Pal, cx: &mut Context<Self>) -> AnyElement {
         let Some(f) = self.last_recording.clone() else {
-            return div().p(px(16.)).child("No recording.").into_any_element();
+            return div().p(sp(16.)).child("No recording.").into_any_element();
         };
         let rows = f.summary.rows();
         let no_frames = f.summary.frames == 0;
         let folder = f.csv.as_ref().and_then(|c| c.parent().map(|d| d.to_path_buf()));
-        let mut grid = div().flex().flex_col().rounded(px(6.)).border_1().border_color(p.border).overflow_hidden();
+        let mut grid = div().flex().flex_col().rounded(sp(6.)).border_1().border_color(p.border).overflow_hidden();
         for (i, (k, v)) in rows.into_iter().enumerate() {
             let headline = (2..=4).contains(&i); // average FPS and the lows
             grid = grid.child(
                 hstack()
-                    .px(px(12.))
-                    .py(px(6.))
+                    .px(sp(12.))
+                    .py(sp(6.))
                     .when(i % 2 == 1, |d| d.bg(p.raised))
-                    .child(div().w(px(190.)).text_size(px(12.)).text_color(p.muted).child(k))
+                    .child(div().w(sp(190.)).text_size(sp(12.)).text_color(p.muted).child(k))
                     .child(
                         div()
                             .flex_1()
                             .font_family(MONO)
-                            .text_size(if headline { px(14.) } else { px(12.) })
+                            .text_size(if headline { sp(14.) } else { sp(12.) })
                             .when(headline, |d| d.font_weight(FontWeight::SEMIBOLD).text_color(p.text))
                             .child(v),
                     ),
@@ -177,32 +177,32 @@ impl Editor {
         div()
             .flex()
             .flex_col()
-            .gap(px(12.))
-            .p(px(16.))
+            .gap(sp(12.))
+            .p(sp(16.))
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(sp(13.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(f.summary.label.clone()),
             )
             .when(no_frames, |d| {
-                d.child(div().text_size(px(12.)).text_color(p.warn).child(
+                d.child(div().text_size(sp(12.)).text_color(p.warn).child(
                     "No frames were captured. FPS needs FrameKit to run as administrator and a game that is presenting frames. Sensor values were still recorded.",
                 ))
             })
             .child(grid)
-            .when_some(f.error.clone(), |d, err| d.child(div().text_size(px(12.)).text_color(p.danger).child(err)))
+            .when_some(f.error.clone(), |d, err| d.child(div().text_size(sp(12.)).text_color(p.danger).child(err)))
             .when_some(f.csv.clone(), |d, csv| {
                 d.child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(sp(11.))
                         .text_color(p.dim)
                         .child(format!("Saved {} (+ _frames.csv, _summary.txt)", csv.display())),
                 )
             })
             .child(
                 hstack()
-                    .gap(px(8.))
+                    .gap(sp(8.))
                     .when_some(folder, |d, dir| {
                         d.child(button("rec-open", "Open folder", p, true, cx, move |e, _, cx| {
                             if let Err(err) = std::process::Command::new("explorer").arg(&dir).spawn() {

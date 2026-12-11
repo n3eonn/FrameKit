@@ -11,6 +11,7 @@ mod diagnostics;
 mod editor;
 mod modals;
 mod paint;
+mod palette;
 mod popovers;
 mod props;
 mod recording;
@@ -168,9 +169,26 @@ fn open_or_focus(shared: &Arc<Shared>, cx: &mut App) {
             return;
         }
     }
+    let saved = framekit_core::profile::Store::new(util::app_dir()).load_settings().window;
+    let screens: Vec<(f32, f32, f32, f32)> = cx
+        .displays()
+        .iter()
+        .map(|d| {
+            let b = d.bounds();
+            (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height))
+        })
+        .collect();
+    let restored = saved.filter(|w| w.is_reachable(&screens)).map(|w| {
+        let b = Bounds::new(point(px(w.x), px(w.y)), size(px(w.w), px(w.h)));
+        if w.maximized {
+            WindowBounds::Maximized(b)
+        } else {
+            WindowBounds::Windowed(b)
+        }
+    });
     let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_bounds: Some(restored.unwrap_or(WindowBounds::Windowed(bounds))),
         titlebar: Some(TitlebarOptions {
             title: Some("FrameKit".into()),
             ..Default::default()
@@ -182,6 +200,7 @@ fn open_or_focus(shared: &Arc<Shared>, cx: &mut App) {
     let shared = shared.clone();
     match gpui_kit::open_window(options, cx, move |window, cx| {
         let st = framekit_core::profile::Store::new(util::app_dir()).load_settings();
+        ui::set_scale(st.ui_scale.clamp(0.7, 2.0));
         theme::apply(st.editor_theme, st.accent, cx);
         let view = cx.new(|cx| editor::Editor::new(shared, window, cx));
         if let Some(dir) = cx.global::<Windows>().selftest.clone() {

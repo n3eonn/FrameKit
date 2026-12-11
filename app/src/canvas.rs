@@ -592,7 +592,21 @@ impl Editor {
         if self.fit_pending {
             self.fit();
         }
-        let doc = self.doc().clone();
+        let mut doc = self.doc().clone();
+        // Hovering a style in the Overlay style menu previews it here (colors only, nothing is changed).
+        if matches!(
+            self.popover,
+            Some(Popover {
+                kind: PopKind::OverlayStyle,
+                ..
+            })
+        ) {
+            if let Some(style) = self.style_preview {
+                framekit_core::styles::apply_style(&mut doc, style);
+            }
+        } else {
+            self.style_preview = None;
+        }
         let lay = self.layout.clone();
         let dl = match self.data_mode {
             DataMode::Live => {

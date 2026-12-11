@@ -91,58 +91,58 @@ impl Editor {
         div()
             .flex()
             .items_center()
-            .gap(px(6.))
-            .h(px(44.))
-            .px(px(10.))
+            .gap(sp(6.))
+            .h(sp(44.))
+            .px(sp(10.))
             .bg(p.panel)
             .border_b_1()
             .border_color(p.border)
             .child(
                 hstack()
-                    .gap(px(8.))
-                    .pr(px(6.))
+                    .gap(sp(8.))
+                    .pr(sp(6.))
                     .child(match crate::paint::brand_mark() {
-                        Some(mark) => img(ImageSource::Render(mark)).size(px(22.)).flex_none().into_any_element(),
+                        Some(mark) => img(ImageSource::Render(mark)).size(sp(22.)).flex_none().into_any_element(),
                         None => icon("activity", 14., p.accent).into_any_element(),
                     })
                     // Wordmark as in the logo: "Frame" in the text color, "Kit" in the accent.
                     .child(
                         div()
                             .flex()
-                            .text_size(px(13.))
+                            .text_size(sp(13.))
                             .font_weight(FontWeight::BOLD)
                             .italic()
                             .child(div().text_color(p.text).child("Frame"))
                             .child(div().text_color(p.accent).child("Kit")),
                     ),
             )
-            .child(div().w(px(1.)).h(px(20.)).bg(p.border))
+            .child(div().w(sp(1.)).h(sp(20.)).bg(p.border))
             // Target
             .child(
                 div()
                     .id("target-btn")
                     .flex()
                     .items_center()
-                    .gap(px(6.))
-                    .h(px(28.))
-                    .px(px(8.))
-                    .w(px(260.))
-                    .rounded(px(4.))
+                    .gap(sp(6.))
+                    .h(sp(28.))
+                    .px(sp(8.))
+                    .w(sp(260.))
+                    .rounded(sp(4.))
                     .bg(p.bg)
                     .border_1()
                     .border_color(p.border)
                     .cursor_pointer()
                     .hover(|s| s.border_color(p.border_strong))
-                    .child(div().size(px(7.)).rounded(px(4.)).bg(if connected { p.accent } else { p.dim }))
+                    .child(div().size(sp(7.)).rounded(sp(4.)).bg(if connected { p.accent } else { p.dim }))
                     .child(icon("gamepad-2", 14., p.muted))
                     .child(
                         div()
                             .flex_1()
-                            .min_w(px(0.))
+                            .min_w(sp(0.))
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .text_size(px(12.))
+                            .text_size(sp(12.))
                             .child(target_label),
                     )
                     .child(icon("chevron-down", 12., p.dim))
@@ -156,7 +156,7 @@ impl Editor {
                             }
                             e.popover = Some(Popover {
                                 kind: PopKind::Target,
-                                at: point(ev.position.x - px(40.), px(40.)),
+                                at: point(ev.position.x - sp(40.), sp(40.)),
                             });
                             cx.notify();
                         }),
@@ -168,11 +168,11 @@ impl Editor {
                     .id("profile-btn")
                     .flex()
                     .items_center()
-                    .gap(px(6.))
-                    .h(px(28.))
-                    .px(px(8.))
-                    .w(px(190.))
-                    .rounded(px(4.))
+                    .gap(sp(6.))
+                    .h(sp(28.))
+                    .px(sp(8.))
+                    .w(sp(190.))
+                    .rounded(sp(4.))
                     .bg(p.bg)
                     .border_1()
                     .border_color(p.border)
@@ -182,11 +182,11 @@ impl Editor {
                     .child(
                         div()
                             .flex_1()
-                            .min_w(px(0.))
+                            .min_w(sp(0.))
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .text_size(px(12.))
+                            .text_size(sp(12.))
                             .child(profile_name),
                     )
                     .child(icon("chevron-down", 12., p.dim))
@@ -196,13 +196,13 @@ impl Editor {
                             cx.stop_propagation();
                             e.popover = Some(Popover {
                                 kind: PopKind::Profile,
-                                at: point(ev.position.x - px(40.), px(40.)),
+                                at: point(ev.position.x - sp(40.), sp(40.)),
                             });
                             cx.notify();
                         }),
                     ),
             )
-            .child(div().w(px(1.)).h(px(20.)).bg(p.border))
+            .child(div().w(sp(1.)).h(sp(20.)).bg(p.border))
             .child(icon_btn("undo", "undo-2", p, false, "Undo (Ctrl+Z)", cx, |e, w, cx| e.undo(w, cx)).when(!can_undo, |d| d.opacity(0.4)))
             .child(icon_btn("redo", "redo-2", p, false, "Redo (Ctrl+Y)", cx, |e, w, cx| e.redo(w, cx)).when(!can_redo, |d| d.opacity(0.4)))
             .child(icon_btn(
@@ -221,9 +221,9 @@ impl Editor {
             .when_some(status.hotkey_error.clone().filter(|_| !self.doc_shots), |d, err| {
                 d.child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(sp(11.))
                         .text_color(p.warn)
-                        .max_w(px(260.))
+                        .max_w(sp(260.))
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
@@ -260,12 +260,12 @@ impl Editor {
                     .id("activate")
                     .flex()
                     .items_center()
-                    .gap(px(6.))
-                    .h(px(28.))
-                    .px(px(12.))
-                    .rounded(px(4.))
+                    .gap(sp(6.))
+                    .h(sp(28.))
+                    .px(sp(12.))
+                    .rounded(sp(4.))
                     .cursor_pointer()
-                    .text_size(px(12.))
+                    .text_size(sp(12.))
                     .font_weight(FontWeight::MEDIUM)
                     .when(enabled, |d| d.bg(p.accent).text_color(p.accent_text))
                     .when(!enabled, |d| {
@@ -300,11 +300,11 @@ impl Editor {
             .id(id)
             .flex()
             .items_center()
-            .gap(px(8.))
-            .h(px(28.))
-            .px(px(8.))
-            .rounded(px(4.))
-            .text_size(px(12.))
+            .gap(sp(8.))
+            .h(sp(28.))
+            .px(sp(8.))
+            .rounded(sp(4.))
+            .text_size(sp(12.))
             .cursor_pointer()
             .hover(|s| s.bg(p.hover))
             .child(icon(ic, 14., p.muted))
@@ -331,20 +331,20 @@ impl Editor {
         );
         let body: AnyElement = match tab {
             LeftTab::Widgets => {
-                let mut col = div().flex().flex_col().gap(px(1.)).p(px(6.));
+                let mut col = div().flex().flex_col().gap(sp(1.)).p(sp(6.));
                 col = col.child(
                     div()
-                        .px(px(6.))
-                        .pt(px(4.))
-                        .pb(px(2.))
-                        .text_size(px(10.))
+                        .px(sp(6.))
+                        .pt(sp(4.))
+                        .pb(sp(2.))
+                        .text_size(sp(10.))
                         .text_color(p.dim)
                         .child("SMART WIDGETS"),
                 );
                 for (i, s) in Smart::ALL.into_iter().enumerate() {
                     col = col.child(self.palette_item(SharedString::from(format!("sm-{i}")), s.label(), smart_icon(s), PaletteItem::Smart(s), p, cx));
                 }
-                col = col.child(div().px(px(6.)).pt(px(10.)).pb(px(2.)).text_size(px(10.)).text_color(p.dim).child("PRIMITIVES"));
+                col = col.child(div().px(sp(6.)).pt(sp(10.)).pb(sp(2.)).text_size(sp(10.)).text_color(p.dim).child("PRIMITIVES"));
                 for (i, pr) in Primitive::ALL.into_iter().enumerate() {
                     col = col.child(self.palette_item(
                         SharedString::from(format!("pr-{i}")),
@@ -357,9 +357,9 @@ impl Editor {
                 }
                 col = col.child(
                     div()
-                        .px(px(6.))
-                        .pt(px(10.))
-                        .text_size(px(10.))
+                        .px(sp(6.))
+                        .pt(sp(10.))
+                        .text_size(sp(10.))
                         .text_color(p.dim)
                         .child("Click to add, or drag onto the canvas. Smart widgets are groups of primitives — select inside with double-click."),
                 );
@@ -370,24 +370,24 @@ impl Editor {
         div()
             .flex()
             .flex_col()
-            .w(px(240.))
+            .w(sp(240.))
             .flex_none()
             .h_full()
             .bg(p.panel)
             .border_r_1()
             .border_color(p.border)
-            .child(div().p(px(8.)).border_b_1().border_color(p.border).child(tabs))
+            .child(div().p(sp(8.)).border_b_1().border_color(p.border).child(tabs))
             .child(div().id("left-body").flex_1().overflow_y_scroll().child(body))
     }
 
     fn render_layers(&mut self, p: Pal, cx: &mut Context<Self>) -> Div {
         let doc = self.doc().clone();
-        let mut col = div().flex().flex_col().py(px(4.));
+        let mut col = div().flex().flex_col().py(sp(4.));
         if doc.roots.is_empty() {
             return col.child(
                 div()
-                    .p(px(12.))
-                    .text_size(px(11.))
+                    .p(sp(12.))
+                    .text_size(sp(11.))
                     .text_color(p.dim)
                     .child("No layers yet. Add widgets from the Widgets tab."),
             );
@@ -423,13 +423,13 @@ impl Editor {
                     .group("layer")
                     .flex()
                     .items_center()
-                    .gap(px(4.))
-                    .h(px(26.))
-                    .pl(px(6. + depth as f32 * 14.))
-                    .pr(px(6.))
-                    .mx(px(4.))
-                    .rounded(px(4.))
-                    .text_size(px(12.))
+                    .gap(sp(4.))
+                    .h(sp(26.))
+                    .pl(sp(6. + depth as f32 * 14.))
+                    .pr(sp(6.))
+                    .mx(sp(4.))
+                    .rounded(sp(4.))
+                    .text_size(sp(12.))
                     .cursor_pointer()
                     .when(selected, |d| d.bg(p.accent_soft))
                     .when(!selected, |d| d.hover(|s| s.bg(p.hover)))
@@ -439,7 +439,7 @@ impl Editor {
                     .child(
                         div()
                             .id(SharedString::from(format!("lc-{id}")))
-                            .size(px(14.))
+                            .size(sp(14.))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -458,7 +458,7 @@ impl Editor {
                     .child(
                         div()
                             .flex_1()
-                            .min_w(px(0.))
+                            .min_w(sp(0.))
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
@@ -547,15 +547,15 @@ impl Editor {
         div()
             .flex()
             .items_center()
-            .gap(px(10.))
-            .h(px(28.))
-            .px(px(10.))
+            .gap(sp(10.))
+            .h(sp(28.))
+            .px(sp(10.))
             .bg(p.panel)
             .border_t_1()
             .border_color(p.border)
-            .text_size(px(11.))
+            .text_size(sp(11.))
             .text_color(p.muted)
-            .child(div().w(px(210.)).child(segmented(
+            .child(div().w(sp(210.)).child(segmented(
                 "dmode",
                 vec![(DataMode::Live, "Live data".into()), (DataMode::Simulated, "Simulated preview".into())],
                 &mode,
@@ -597,7 +597,7 @@ impl Editor {
                 cpu.map(|c| format!("{c:.1}% CPU")).unwrap_or_else(|| "—".into()),
                 mem.map(|m| format!("{:.0} MB", m / 1048576.0)).unwrap_or_else(|| "—".into())
             )))
-            .child(div().w(px(1.)).h(px(14.)).bg(p.border))
+            .child(div().w(sp(1.)).h(sp(14.)).bg(p.border))
             .child(icon_btn(
                 "scale",
                 "scaling",
@@ -623,6 +623,9 @@ impl Editor {
                     e.settings_changed(cx);
                 },
             ))
+            .child(icon_btn("palette", "search", p, false, "Command palette (Ctrl+K)", cx, |e, w, cx| {
+                e.open_palette(w, cx)
+            }))
             .child(icon_btn("shortcuts", "keyboard", p, false, "Keyboard shortcuts (F1)", cx, |e, _, cx| {
                 e.popover = None;
                 e.modal = Some(Modal::Shortcuts);
@@ -637,7 +640,7 @@ impl Editor {
             .child(
                 div()
                     .id("zoom-fit")
-                    .w(px(44.))
+                    .w(sp(44.))
                     .text_center()
                     .font_family(MONO)
                     .cursor_pointer()
@@ -673,6 +676,30 @@ impl Editor {
         if self.recording_hotkey {
             crate::modals::record_hotkey(self, k, cx);
             return;
+        }
+        // Ctrl+K opens the command palette from anywhere (also while typing in a field).
+        if ctrl && key == "k" {
+            if self.modal == Some(Modal::Palette) {
+                self.modal = None;
+                cx.notify();
+            } else {
+                self.open_palette(window, cx);
+            }
+            return;
+        }
+        if self.modal == Some(Modal::Palette) {
+            match key {
+                "down" => self.palette_move(1, cx),
+                "up" => self.palette_move(-1, cx),
+                "enter" => {
+                    let n = self.palette_sel;
+                    self.run_palette(n, window, cx)
+                }
+                _ => {}
+            }
+            if matches!(key, "down" | "up" | "enter") {
+                return;
+            }
         }
         if key == "escape" {
             if self.popover.take().is_some() || self.modal.take().is_some() {
@@ -758,6 +785,8 @@ impl Focusable for Editor {
 
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.track_window(window);
+        crate::ui::set_scale(self.settings.ui_scale);
         let p = Pal::new(self.settings.editor_theme, self.settings.accent);
         let toolbar = self.render_toolbar(p, cx);
         let notice = self.render_notice(p, cx);
@@ -768,17 +797,17 @@ impl Render for Editor {
         let pop = self.render_popover(p, window, cx);
         let modal = self.render_modal(p, window, cx);
         let toast = self.toast.as_ref().map(|t| {
-            div().absolute().bottom(px(40.)).left_0().right_0().flex().justify_center().child(
+            div().absolute().bottom(sp(40.)).left_0().right_0().flex().justify_center().child(
                 div()
-                    .max_w(px(640.))
-                    .px(px(12.))
-                    .py(px(7.))
-                    .rounded(px(6.))
+                    .max_w(sp(640.))
+                    .px(sp(12.))
+                    .py(sp(7.))
+                    .rounded(sp(6.))
                     .bg(p.raised)
                     .border_1()
                     .border_color(if t.error { p.danger.opacity(0.6) } else { p.border_strong })
                     .shadow_lg()
-                    .text_size(px(12.))
+                    .text_size(sp(12.))
                     .text_color(if t.error { p.danger } else { p.text })
                     .child(t.text.clone()),
             )
@@ -793,7 +822,7 @@ impl Render for Editor {
             .bg(p.bg)
             .text_color(p.text)
             .font_family(SANS)
-            .text_size(px(12.))
+            .text_size(sp(12.))
             .on_key_down(cx.listener(|e, ev: &KeyDownEvent, w, cx| e.on_key(ev, w, cx)))
             .on_key_up(cx.listener(|e, ev: &KeyUpEvent, _, cx| {
                 if ev.keystroke.key == "space" {
@@ -812,7 +841,7 @@ impl Render for Editor {
             )
             .child(toolbar)
             .children(notice)
-            .child(div().flex().flex_1().min_h(px(0.)).child(left).child(canvas).child(props))
+            .child(div().flex().flex_1().min_h(sp(0.)).child(left).child(canvas).child(props))
             .child(status)
             .children(toast)
             .children(modal)
@@ -831,13 +860,13 @@ impl Editor {
             div()
                 .flex()
                 .items_center()
-                .gap(px(10.))
-                .h(px(32.))
-                .px(px(12.))
+                .gap(sp(10.))
+                .h(sp(32.))
+                .px(sp(12.))
                 .bg(color.opacity(0.10))
                 .border_b_1()
                 .border_color(color.opacity(0.35))
-                .text_size(px(12.))
+                .text_size(sp(12.))
                 .child(icon("triangle-alert", 14., color))
                 .child(div().flex_1().text_color(p.text).child(text))
         };

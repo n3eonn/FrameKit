@@ -421,7 +421,7 @@ fn color_row(label: &'static str, id: &'static str, n: &Node, field: ColorField,
         hstack()
             .flex_1()
             .child(swatch(id, c, p, cx, move |e, at, _, cx| open(e, PopKind::Color(f2.clone()), at, cx)))
-            .child(div().text_size(px(11.)).font_family(MONO).text_color(p.muted).child(hex)),
+            .child(div().text_size(sp(11.)).font_family(MONO).text_color(p.muted).child(hex)),
     )
 }
 
@@ -448,7 +448,7 @@ impl Editor {
             .id("props")
             .flex()
             .flex_col()
-            .w(px(284.))
+            .w(sp(284.))
             .flex_none()
             .h_full()
             .bg(p.panel)
@@ -482,7 +482,7 @@ impl Editor {
                     .child(row("Games", p).child(field(&games, p, false)))
                     .child(
                         div()
-                            .text_size(px(10.))
+                            .text_size(sp(10.))
                             .text_color(p.dim)
                             .child("Executable names, comma separated. The profile activates automatically when one of them is the target."),
                     )
@@ -511,7 +511,7 @@ impl Editor {
                                 e.settings.default_profile = on.then(|| e.profile().id.clone());
                                 e.settings_changed(cx);
                             }))
-                            .child(div().text_size(px(11.)).text_color(p.dim).child("Used for games without a profile")),
+                            .child(div().text_size(sp(11.)).text_color(p.dim).child("Used for games without a profile")),
                     ),
             )
             .child(
@@ -538,7 +538,7 @@ impl Editor {
                     })
                     .child(
                         div()
-                            .text_size(px(10.))
+                            .text_size(sp(10.))
                             .text_color(p.dim)
                             .child("The canvas is the game's client area in pixels. Anchors keep widgets in place at other resolutions."),
                     )
@@ -563,8 +563,8 @@ impl Editor {
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(4.))
-                        .text_size(px(11.))
+                        .gap(sp(4.))
+                        .text_size(sp(11.))
                         .text_color(p.muted)
                         .child("1. Pick a game in the toolbar (or let auto-detect find it).")
                         .child("2. Add widgets from the left panel and arrange them.")
@@ -581,7 +581,7 @@ impl Editor {
         };
         div().flex().flex_col().child(
             section("Selection", p)
-                .child(div().text_size(px(12.)).child(format!("{n} layers selected")))
+                .child(div().text_size(sp(12.)).child(format!("{n} layers selected")))
                 .child(
                     hstack()
                         .child(align("al-l", "align-start-vertical", "Align left", "left", cx))
@@ -620,12 +620,12 @@ impl Editor {
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.))
-                .px(px(12.))
-                .py(px(10.))
+                .gap(sp(6.))
+                .px(sp(12.))
+                .py(sp(10.))
                 .border_b_1()
                 .border_color(p.border)
-                .child(div().text_size(px(10.)).text_color(p.dim).child(node.type_name().to_uppercase()))
+                .child(div().text_size(sp(10.)).text_color(p.dim).child(node.type_name().to_uppercase()))
                 .child(field(&name, p, false))
                 .child(icon_btn(
                     "p-lock",
@@ -655,7 +655,7 @@ impl Editor {
         } else {
             layout_sec = layout_sec.child(
                 div()
-                    .text_size(px(10.))
+                    .text_size(sp(10.))
                     .text_color(p.dim)
                     .child("Positioned by the parent's auto layout. Drag to reorder."),
             );
@@ -790,7 +790,7 @@ impl Editor {
         col = col.child(
             section("Appearance", p)
                 .child(color_row("Fill", "c-bg", &node, ColorField::Background, p, cx))
-                .child(color_row("Border", "c-border", &node, ColorField::Border, p, cx).child(div().w(px(56.)).child(field(&bw, p, true))))
+                .child(color_row("Border", "c-border", &node, ColorField::Border, p, cx).child(div().w(sp(56.)).child(field(&bw, p, true))))
                 .child(hstack().child(labeled_field("R", &radius, p)).child(labeled_field("%", &opacity, p)))
                 .child(row("Padding", p).child(field(&pad, p, true))),
         );
@@ -811,7 +811,7 @@ impl Editor {
         col = col.child(
             section("Conditional visibility", p).child(field(&vis, p, true)).child(
                 div()
-                    .text_size(px(10.))
+                    .text_size(sp(10.))
                     .text_color(if vis_err.is_some() { p.danger } else { p.dim })
                     .child(vis_err.unwrap_or_else(|| "Show only while true, e.g. fps < 60 or gpu.temp >= 80. Empty = always.".into())),
             ),
@@ -823,22 +823,22 @@ impl Editor {
         let mut grid = div()
             .flex()
             .flex_col()
-            .gap(px(2.))
-            .p(px(3.))
-            .rounded(px(4.))
+            .gap(sp(2.))
+            .p(sp(3.))
+            .rounded(sp(4.))
             .bg(p.bg)
             .border_1()
             .border_color(p.border);
         for r in 0..3 {
-            let mut line = div().flex().gap(px(2.));
+            let mut line = div().flex().gap(sp(2.));
             for c in 0..3 {
                 let a = Anchor::ALL[r * 3 + c];
                 let active = a == cur;
                 line = line.child(
                     div()
                         .id(SharedString::from(format!("anc-{}", r * 3 + c)))
-                        .size(px(14.))
-                        .rounded(px(2.))
+                        .size(sp(14.))
+                        .rounded(sp(2.))
                         .cursor_pointer()
                         .bg(if active { p.accent } else { p.border })
                         .hover(|s| s.bg(p.border_strong))
@@ -863,9 +863,9 @@ impl Editor {
         div()
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(sp(8.))
             .child(grid)
-            .child(div().text_size(px(11.)).text_color(p.muted).child(cur.label()))
+            .child(div().text_size(sp(11.)).text_color(p.muted).child(cur.label()))
     }
 
     fn source_row(&mut self, node: &Node, p: Pal, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -887,18 +887,18 @@ impl Editor {
         div()
             .flex()
             .flex_col()
-            .gap(px(6.))
+            .gap(sp(6.))
             .child(row("Source", p).child(dropdown("src", label, p, cx, |e, at, w, cx| {
                 if let Some(s) = e.inputs.get("search_metric").cloned() {
                     s.update(cx, |s, cx| s.set_value("", w, cx));
                 }
                 open(e, PopKind::Metric(MetricField::Source), at, cx)
             })))
-            .child(row("Live", p).child(div().text_size(px(11.)).font_family(MONO).text_color(p.muted).child(live)))
+            .child(row("Live", p).child(div().text_size(sp(11.)).font_family(MONO).text_color(p.muted).child(live)))
             .child(row("Expression", p).child(field(&expr, p, true)))
             .child(
                 div()
-                    .text_size(px(10.))
+                    .text_size(sp(10.))
                     .text_color(if err.is_some() { p.danger } else { p.dim })
                     .child(err.unwrap_or_else(|| "Optional. x is the source value: x / 1024, x * 9 / 5 + 32, max(x, gpu.hotspot)".into())),
             )
@@ -916,14 +916,14 @@ impl Editor {
         div()
             .flex()
             .flex_col()
-            .gap(px(6.))
+            .gap(sp(6.))
             .child(row("Font", p).child(dropdown("font", ts.family.clone(), p, cx, |e, at, w, cx| {
                 if let Some(s) = e.inputs.get("search_font").cloned() {
                     s.update(cx, |s, cx| s.set_value("", w, cx));
                 }
                 open(e, PopKind::Font, at, cx)
             })))
-            .child(row("Size", p).child(div().w(px(56.)).child(field(&size, p, true))).child(dropdown(
+            .child(row("Size", p).child(div().w(sp(56.)).child(field(&size, p, true))).child(dropdown(
                 "weight",
                 weight_name(ts.weight),
                 p,
@@ -987,13 +987,13 @@ impl Editor {
                             .when(custom, |d| d.child(row("Unit text", p).child(field(&unit_custom, p, false))))
                             .child(
                                 row("Unit size", p)
-                                    .child(div().w(px(56.)).child(field(&us, p, true)))
-                                    .child(div().text_size(px(10.)).text_color(p.dim).child("% of number")),
+                                    .child(div().w(sp(56.)).child(field(&us, p, true)))
+                                    .child(div().text_size(sp(10.)).text_color(p.dim).child("% of number")),
                             )
                             .child(color_row("Unit color", "c-unit", node, ColorField::UnitColor, p, cx))
                             .child(hstack().child(labeled_field("Prefix", &prefix, p)).child(labeled_field("Suffix", &suffix, p)))
                             .child(row("Bytes as", p).child(dropdown("bscale", bs, p, cx, |e, at, _, cx| open(e, PopKind::ByteScale, at, cx))))
-                            .child(row("Min digits", p).child(div().w(px(56.)).child(field(&md, p, true))))
+                            .child(row("Min digits", p).child(div().w(sp(56.)).child(field(&md, p, true))))
                             .child(row("Fahrenheit", p).child(toggle("fahr", fahrenheit, p, cx, move |e, on, _, cx| {
                                 e.edit(cx, |d, _| {
                                     if let Some(Widget::Value { format, .. }) = d.node_mut(id).and_then(|n| n.widget_mut()) {
@@ -1010,7 +1010,7 @@ impl Editor {
                     .child(
                         section("Content", p).child(field(&content, p, false)).child(
                             div()
-                                .text_size(px(10.))
+                                .text_size(sp(10.))
                                 .text_color(p.dim)
                                 .child("Insert live values with {metric}, e.g. {gpu.name}, {gpu.temp:1}, {sys.time}. \\n for a new line."),
                         ),
@@ -1059,7 +1059,7 @@ impl Editor {
                         .when(!auto, |d| {
                             d.child(hstack().child(labeled_field("Min", &smin, p)).child(labeled_field("Max", &smax, p)))
                         })
-                        .child(row("Grid lines", p).child(div().w(px(56.)).child(field(&gl, p, true))))
+                        .child(row("Grid lines", p).child(div().w(sp(56.)).child(field(&gl, p, true))))
                         .child(color_row("Grid", "c-grid", node, ColorField::Grid, p, cx)),
                 );
             }
@@ -1071,7 +1071,7 @@ impl Editor {
                 let (vertical, auto) = (*vertical, scale.auto);
                 out = out.child(
                     section("Bars", p)
-                        .child(row("Sources", p).child(field(&sources, p, true)).child(div().w(px(60.)).child(dropdown(
+                        .child(row("Sources", p).child(field(&sources, p, true)).child(div().w(sp(60.)).child(dropdown(
                             "bsrc",
                             "Pick",
                             p,
@@ -1085,7 +1085,7 @@ impl Editor {
                         ))))
                         .child(
                             div()
-                                .text_size(px(10.))
+                                .text_size(sp(10.))
                                 .text_color(p.dim)
                                 .child("A pattern like cpu.core*.util, or ids separated by commas."),
                         )
@@ -1104,7 +1104,7 @@ impl Editor {
                                 })
                             },
                         )))
-                        .child(row("Gap", p).child(div().w(px(56.)).child(field(&gap, p, true))))
+                        .child(row("Gap", p).child(div().w(sp(56.)).child(field(&gap, p, true))))
                         .child(color_row("Color", "c-prim", node, ColorField::Primary, p, cx))
                         .child(color_row("Track", "c-track", node, ColorField::Track, p, cx))
                         .child(row("Auto scale", p).child(toggle("bauto", auto, p, cx, move |e, on, _, cx| {
@@ -1166,7 +1166,7 @@ impl Editor {
                 out = out.child(
                     section("Divider", p)
                         .child(color_row("Color", "c-prim", node, ColorField::Primary, p, cx))
-                        .child(row("Thickness", p).child(div().w(px(56.)).child(field(&th, p, true))))
+                        .child(row("Thickness", p).child(div().w(sp(56.)).child(field(&th, p, true))))
                         .child(row("Direction", p).child(segmented(
                             "ddir",
                             vec![(false, "Horizontal".into()), (true, "Vertical".into())],
@@ -1217,7 +1217,7 @@ impl Editor {
                     section("Icon", p)
                         .child(row("Shape", p).child(dropdown("icon", ic.label(), p, cx, |e, at, _, cx| open(e, PopKind::Icon, at, cx))))
                         .child(color_row("Color", "c-prim", node, ColorField::Primary, p, cx))
-                        .child(row("Stroke", p).child(div().w(px(56.)).child(field(&stroke, p, true)))),
+                        .child(row("Stroke", p).child(div().w(sp(56.)).child(field(&stroke, p, true)))),
                 );
             }
         }
@@ -1231,17 +1231,17 @@ impl Editor {
             let val = self.input(&format!("rule_val_{i}"), window, cx);
             let ex = self.input(&format!("rule_expr_{i}"), window, cx);
             let uses_expr = r.expr.is_some();
-            let mut line = hstack().child(div().text_size(px(10.)).text_color(p.dim).w(px(14.)).child("if"));
+            let mut line = hstack().child(div().text_size(sp(10.)).text_color(p.dim).w(sp(14.)).child("if"));
             if !uses_expr {
                 line = line
-                    .child(div().w(px(44.)).child(dropdown(
+                    .child(div().w(sp(44.)).child(dropdown(
                         SharedString::from(format!("rop-{i}")),
                         format!("x {}", r.op.symbol()),
                         p,
                         cx,
                         move |e, at, _, cx| open(e, PopKind::RuleOp(i), at, cx),
                     )))
-                    .child(div().w(px(64.)).child(field(&val, p, true)));
+                    .child(div().w(sp(64.)).child(field(&val, p, true)));
             } else {
                 line = line.child(field(&ex, p, true));
             }
@@ -1297,7 +1297,7 @@ impl Editor {
         }
         sec.child(
             div()
-                .text_size(px(10.))
+                .text_size(sp(10.))
                 .text_color(p.dim)
                 .child("First matching rule replaces the color. x is the widget's value."),
         )

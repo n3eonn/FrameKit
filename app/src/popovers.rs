@@ -124,7 +124,7 @@ impl Editor {
                         }),
                     )
                     .child(
-                        anchored().position(pop.at).snap_to_window_with_margin(px(8.)).child(
+                        anchored().position(pop.at).snap_to_window_with_margin(sp(8.)).child(
                             div()
                                 .id("popover")
                                 .occlude()
@@ -154,13 +154,13 @@ impl Editor {
             .filter(|t| q.is_empty() || t.info.title.to_lowercase().contains(&q) || t.info.exe_name.to_lowercase().contains(&q))
             .cloned()
             .collect();
-        let mut list = div().flex().flex_col().gap(px(1.));
+        let mut list = div().flex().flex_col().gap(sp(1.));
         let auto = self.settings.auto_detect_games;
         list = list.child(
             hstack()
-                .px(px(8.))
-                .h(px(30.))
-                .child(div().flex_1().text_size(px(12.)).child("Auto-detect games"))
+                .px(sp(8.))
+                .h(sp(30.))
+                .child(div().flex_1().text_size(sp(12.)).child("Auto-detect games"))
                 .child(toggle("auto-detect", auto, p, cx, |e, on, _, cx| {
                     e.settings.auto_detect_games = on;
                     e.settings_changed(cx);
@@ -170,10 +170,10 @@ impl Editor {
         let section = |title: &str, list: Div| {
             list.child(
                 div()
-                    .px(px(8.))
-                    .pt(px(8.))
-                    .pb(px(2.))
-                    .text_size(px(10.))
+                    .px(sp(8.))
+                    .pt(sp(8.))
+                    .pb(sp(2.))
+                    .text_size(sp(10.))
                     .text_color(p.dim)
                     .child(title.to_uppercase()),
             )
@@ -200,15 +200,15 @@ impl Editor {
                         .id(SharedString::from(format!("t-{title}-{i}")))
                         .flex()
                         .items_center()
-                        .gap(px(8.))
-                        .px(px(8.))
-                        .py(px(5.))
-                        .rounded(px(4.))
+                        .gap(sp(8.))
+                        .px(sp(8.))
+                        .py(sp(5.))
+                        .rounded(sp(4.))
                         .cursor_pointer()
                         .when(active, |d| d.bg(p.accent_soft))
                         .hover(|s| s.bg(p.hover))
                         .child(match &r.icon {
-                            Some(img_src) => img(ImageSource::Render(img_src.clone())).size(px(20.)).flex_none().into_any_element(),
+                            Some(img_src) => img(ImageSource::Render(img_src.clone())).size(sp(20.)).flex_none().into_any_element(),
                             None => icon("app-window", 18., p.dim).into_any_element(),
                         })
                         .child(
@@ -216,16 +216,16 @@ impl Editor {
                                 .flex()
                                 .flex_col()
                                 .flex_1()
-                                .min_w(px(0.))
+                                .min_w(sp(0.))
                                 .child(
                                     div()
-                                        .text_size(px(12.))
+                                        .text_size(sp(12.))
                                         .overflow_hidden()
                                         .whitespace_nowrap()
                                         .text_ellipsis()
                                         .child(r.info.title.clone()),
                                 )
-                                .child(div().text_size(px(10.)).text_color(p.dim).font_family(MONO).child(format!(
+                                .child(div().text_size(sp(10.)).text_color(p.dim).font_family(MONO).child(format!(
                                     "{}  ·  pid {}  ·  {}×{}{}",
                                     r.info.exe_name,
                                     r.info.pid,
@@ -267,10 +267,10 @@ impl Editor {
             ));
         }
         panel(p)
-            .w(px(420.))
-            .child(div().p(px(4.)).child(hstack().child(icon("search", 13., p.dim)).child(field(&search, p, false))))
-            .child(div().id("target-list").max_h(px(460.)).overflow_y_scroll().child(list))
-            .child(div().px(px(8.)).py(px(6.)).text_size(px(10.)).text_color(p.dim).child("Windowed and borderless games are supported. Exclusive fullscreen games show the overlay only when Windows runs them through fullscreen optimizations."))
+            .w(sp(420.))
+            .child(div().p(sp(4.)).child(hstack().child(icon("search", 13., p.dim)).child(field(&search, p, false))))
+            .child(div().id("target-list").max_h(sp(460.)).overflow_y_scroll().child(list))
+            .child(div().px(sp(8.)).py(sp(6.)).text_size(sp(10.)).text_color(p.dim).child("Windowed and borderless games are supported. Exclusive fullscreen games show the overlay only when Windows runs them through fullscreen optimizations."))
             .into_any_element()
     }
 
@@ -295,8 +295,8 @@ impl Editor {
             ));
         }
         panel(p)
-            .w(px(280.))
-            .child(div().id("profiles").max_h(px(320.)).overflow_y_scroll().child(list))
+            .w(sp(280.))
+            .child(div().id("profiles").max_h(sp(320.)).overflow_y_scroll().child(list))
             .child(menu_sep(p))
             .child(menu_item("p-new", "New profile from preset…", p, false, cx, |e, _, cx| {
                 if let Some(pp) = e.popover.as_mut() {
@@ -332,32 +332,37 @@ impl Editor {
 
     fn pop_overlay_style(&mut self, p: Pal, cx: &mut Context<Self>) -> AnyElement {
         use framekit_core::styles::OverlayStyle;
-        let mut list = panel(p)
-            .w(px(300.))
-            .child(div().px(px(8.)).py(px(4.)).text_size(px(10.)).text_color(p.dim).child("RESTYLE THIS PROFILE"));
+        let mut list = panel(p).w(sp(300.)).child(
+            div()
+                .px(sp(8.))
+                .py(sp(4.))
+                .text_size(sp(10.))
+                .text_color(p.dim)
+                .child("RESTYLE THIS PROFILE  ·  HOVER TO PREVIEW"),
+        );
         for style in OverlayStyle::ALL {
             let c = style.colors();
             let dots = div()
                 .flex()
-                .gap(px(3.))
+                .gap(sp(3.))
                 .child(
                     div()
-                        .size(px(14.))
-                        .rounded(px(3.))
+                        .size(sp(14.))
+                        .rounded(sp(3.))
                         .bg(hsla(c.card.with_alpha(255)))
                         .border_1()
                         .border_color(p.border_strong),
                 )
-                .children(c.series[..3].iter().map(|s| div().size(px(10.)).rounded_full().bg(hsla(*s))));
+                .children(c.series[..3].iter().map(|s| div().size(sp(10.)).rounded_full().bg(hsla(*s))));
             list = list.child(
                 div()
                     .id(SharedString::from(format!("style-{}", style.label())))
                     .flex()
                     .items_center()
-                    .gap(px(10.))
-                    .px(px(8.))
-                    .py(px(6.))
-                    .rounded(px(4.))
+                    .gap(sp(10.))
+                    .px(sp(8.))
+                    .py(sp(6.))
+                    .rounded(sp(4.))
                     .cursor_pointer()
                     .hover(|s| s.bg(p.hover))
                     .child(dots)
@@ -365,18 +370,26 @@ impl Editor {
                         div()
                             .flex()
                             .flex_col()
-                            .child(div().text_size(px(12.)).text_color(p.text).child(style.label()))
-                            .child(div().text_size(px(10.)).text_color(p.dim).child(style.description())),
+                            .child(div().text_size(sp(12.)).text_color(p.text).child(style.label()))
+                            .child(div().text_size(sp(10.)).text_color(p.dim).child(style.description())),
                     )
+                    .on_hover(cx.listener(move |e, hovered: &bool, _, cx| {
+                        if *hovered {
+                            e.style_preview = Some(style);
+                        } else if e.style_preview == Some(style) {
+                            e.style_preview = None;
+                        }
+                        cx.notify();
+                    }))
                     .on_click(cx.listener(move |e, _: &ClickEvent, _, cx| e.apply_overlay_style(style, cx))),
             );
         }
         list.child(menu_sep(p))
             .child(
                 div()
-                    .px(px(8.))
-                    .py(px(4.))
-                    .text_size(px(10.))
+                    .px(sp(8.))
+                    .py(sp(4.))
+                    .text_size(sp(10.))
                     .text_color(p.dim)
                     .child("Threshold colors (e.g. red when hot) are kept. Ctrl+Z undoes it."),
             )
@@ -385,8 +398,8 @@ impl Editor {
 
     fn pop_new_profile(&mut self, p: Pal, cx: &mut Context<Self>) -> AnyElement {
         let mut list = panel(p)
-            .w(px(260.))
-            .child(div().px(px(8.)).py(px(4.)).text_size(px(10.)).text_color(p.dim).child("START FROM"));
+            .w(sp(260.))
+            .child(div().px(sp(8.)).py(sp(4.)).text_size(sp(10.)).text_color(p.dim).child("START FROM"));
         for (i, preset) in LayoutPreset::ALL.into_iter().enumerate() {
             list = list.child(menu_item(
                 SharedString::from(format!("np-{i}")),
@@ -449,10 +462,10 @@ impl Editor {
             if cat != last_cat {
                 list = list.child(
                     div()
-                        .px(px(8.))
-                        .pt(px(8.))
-                        .pb(px(2.))
-                        .text_size(px(10.))
+                        .px(sp(8.))
+                        .pt(sp(8.))
+                        .pb(sp(2.))
+                        .text_size(sp(10.))
                         .text_color(p.dim)
                         .child(cat.to_uppercase()),
                 );
@@ -469,31 +482,31 @@ impl Editor {
                     .id(SharedString::from(format!("met-{i}")))
                     .flex()
                     .items_center()
-                    .gap(px(8.))
-                    .px(px(8.))
-                    .h(px(26.))
-                    .rounded(px(4.))
+                    .gap(sp(8.))
+                    .px(sp(8.))
+                    .h(sp(26.))
+                    .rounded(sp(4.))
                     .cursor_pointer()
                     .hover(|s| s.bg(p.hover))
                     .child(
                         div()
                             .flex_1()
-                            .min_w(px(0.))
+                            .min_w(sp(0.))
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .text_size(px(12.))
+                            .text_size(sp(12.))
                             .child(label),
                     )
-                    .child(div().text_size(px(10.)).text_color(p.dim).font_family(MONO).child(id.clone()))
+                    .child(div().text_size(sp(10.)).text_color(p.dim).font_family(MONO).child(id.clone()))
                     .child(
                         div()
-                            .w(px(110.))
+                            .w(sp(110.))
                             .flex_none()
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .text_size(px(11.))
+                            .text_size(sp(11.))
                             .font_family(MONO)
                             .text_color(p.muted)
                             .child(value),
@@ -506,13 +519,13 @@ impl Editor {
             );
         }
         panel(p)
-            .w(px(520.))
+            .w(sp(520.))
             .child(
                 div()
-                    .p(px(4.))
+                    .p(sp(4.))
                     .child(hstack().child(icon("search", 13., p.dim)).child(field(&search, p, false))),
             )
-            .child(div().id("metric-list").max_h(px(440.)).overflow_y_scroll().child(list))
+            .child(div().id("metric-list").max_h(sp(440.)).overflow_y_scroll().child(list))
             .into_any_element()
     }
 
@@ -558,15 +571,15 @@ impl Editor {
             list = list.child(
                 div()
                     .id(SharedString::from(format!("font-{i}")))
-                    .px(px(8.))
-                    .h(px(26.))
+                    .px(sp(8.))
+                    .h(sp(26.))
                     .flex()
                     .items_center()
-                    .rounded(px(4.))
+                    .rounded(sp(4.))
                     .cursor_pointer()
                     .hover(|s| s.bg(p.hover))
                     .font_family(SharedString::from(f.clone()))
-                    .text_size(px(13.))
+                    .text_size(sp(13.))
                     .child(f.clone())
                     .on_click(cx.listener(move |e, _: &ClickEvent, _, cx| {
                         let Some(id) = e.selected().map(|n| n.id) else { return };
@@ -582,14 +595,14 @@ impl Editor {
             );
         }
         panel(p)
-            .w(px(280.))
-            .child(div().p(px(4.)).child(field(&search, p, false)))
-            .child(div().id("font-list").max_h(px(360.)).overflow_y_scroll().child(list))
+            .w(sp(280.))
+            .child(div().p(sp(4.)).child(field(&search, p, false)))
+            .child(div().id("font-list").max_h(sp(360.)).overflow_y_scroll().child(list))
             .into_any_element()
     }
 
     fn pop_weight(&mut self, p: Pal, cx: &mut Context<Self>) -> AnyElement {
-        let mut list = panel(p).w(px(160.));
+        let mut list = panel(p).w(sp(160.));
         for (i, w) in [300u16, 400, 500, 600, 700, 800].into_iter().enumerate() {
             list = list.child(menu_item(
                 SharedString::from(format!("w-{i}")),
@@ -619,15 +632,15 @@ impl Editor {
             f,
             ColorField::Background | ColorField::Border | ColorField::UnitColor | ColorField::Fill | ColorField::Track | ColorField::Grid
         );
-        let mut grid = div().flex().flex_wrap().gap(px(4.)).w(px(216.));
+        let mut grid = div().flex().flex_wrap().gap(sp(4.)).w(sp(216.));
         let accent = self.settings.accent;
         for (i, v) in std::iter::once(accent).chain(SWATCHES.iter().map(|v| Color::hex(*v))).enumerate() {
             let f2 = f.clone();
             grid = grid.child(
                 div()
                     .id(SharedString::from(format!("sw-{i}")))
-                    .size(px(20.))
-                    .rounded(px(3.))
+                    .size(sp(20.))
+                    .rounded(sp(3.))
                     .bg(hsla(v))
                     .border_1()
                     .border_color(p.border_strong)
@@ -645,12 +658,12 @@ impl Editor {
             alpha_row = alpha_row.child(
                 div()
                     .id(SharedString::from(format!("al-{i}")))
-                    .px(px(5.))
-                    .h(px(20.))
+                    .px(sp(5.))
+                    .h(sp(20.))
                     .flex()
                     .items_center()
-                    .rounded(px(3.))
-                    .text_size(px(10.))
+                    .rounded(sp(3.))
+                    .text_size(sp(10.))
                     .bg(p.bg)
                     .border_1()
                     .border_color(if cur.map(|c| c.a) == Some(a) { p.accent } else { p.border })
@@ -664,14 +677,14 @@ impl Editor {
         }
         let f3 = f.clone();
         panel(p)
-            .p(px(8.))
-            .gap(px(8.))
+            .p(sp(8.))
+            .gap(sp(8.))
             .child(
                 hstack()
                     .child(
                         div()
-                            .size(px(24.))
-                            .rounded(px(4.))
+                            .size(sp(24.))
+                            .rounded(sp(4.))
                             .border_1()
                             .border_color(p.border_strong)
                             .bg(cur.map(hsla).unwrap_or(transparent_black())),
@@ -679,12 +692,12 @@ impl Editor {
                     .child(field(&hex, p, true))
                     .child(
                         div()
-                            .text_size(px(10.))
+                            .text_size(sp(10.))
                             .text_color(p.dim)
                             .child(cur.map(|c| c.to_hex()).unwrap_or_else(|| "none".into())),
                     ),
             )
-            .child(div().text_size(px(10.)).text_color(p.dim).child("Type #RRGGBB or #RRGGBBAA"))
+            .child(div().text_size(sp(10.)).text_color(p.dim).child("Type #RRGGBB or #RRGGBBAA"))
             .child(grid)
             .child(alpha_row)
             .when(nullable, |d| {
@@ -696,7 +709,7 @@ impl Editor {
     }
 
     fn pop_icon(&mut self, p: Pal, cx: &mut Context<Self>) -> AnyElement {
-        let mut list = panel(p).w(px(200.));
+        let mut list = panel(p).w(sp(200.));
         for (i, k) in IconKind::ALL.into_iter().enumerate() {
             list = list.child(menu_item(SharedString::from(format!("ic-{i}")), k.label(), p, false, cx, move |e, _, cx| {
                 let Some(id) = e.selected().map(|n| n.id) else { return };
@@ -715,7 +728,7 @@ impl Editor {
     fn pop_context(&mut self, p: Pal, cx: &mut Context<Self>) -> AnyElement {
         let has = !self.selection.is_empty();
         let single_container = self.selected().is_some_and(|n| n.is_container());
-        let mut m = panel(p).w(px(220.));
+        let mut m = panel(p).w(sp(220.));
         if has {
             m = m
                 .child(menu_item("cx-dup", "Duplicate          Ctrl+D", p, false, cx, |e, w, cx| {
@@ -774,7 +787,7 @@ impl Editor {
     }
 
     fn pop_rule_op(&mut self, i: usize, p: Pal, cx: &mut Context<Self>) -> AnyElement {
-        let mut list = panel(p).w(px(120.));
+        let mut list = panel(p).w(sp(120.));
         for (k, op) in CompareOp::ALL.into_iter().enumerate() {
             list = list.child(menu_item(
                 SharedString::from(format!("op-{k}")),
@@ -824,9 +837,9 @@ impl Editor {
         if sensors.is_empty() {
             list = list.child(
                 div()
-                    .px(px(8.))
-                    .py(px(6.))
-                    .text_size(px(11.))
+                    .px(sp(8.))
+                    .py(sp(6.))
+                    .text_size(sp(11.))
                     .text_color(p.dim)
                     .child("No provider temperatures. Start HWiNFO (shared memory on) or LibreHardwareMonitor."),
             );
@@ -847,13 +860,13 @@ impl Editor {
             ));
         }
         panel(p)
-            .w(px(380.))
-            .child(div().id("ct-list").max_h(px(360.)).overflow_y_scroll().child(list))
+            .w(sp(380.))
+            .child(div().id("ct-list").max_h(sp(360.)).overflow_y_scroll().child(list))
             .into_any_element()
     }
 
     fn pop_decimals(&mut self, p: Pal, cx: &mut Context<Self>) -> AnyElement {
-        let mut list = panel(p).w(px(120.));
+        let mut list = panel(p).w(sp(120.));
         for (i, d) in [None, Some(0u8), Some(1), Some(2), Some(3)].into_iter().enumerate() {
             let label = d.map(|d| d.to_string()).unwrap_or_else(|| "Auto".into());
             list = list.child(menu_item(SharedString::from(format!("dec-{i}")), label, p, false, cx, move |e, _, cx| {
@@ -872,7 +885,7 @@ impl Editor {
 
     fn pop_unit_mode(&mut self, p: Pal, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let _ = window;
-        let mut list = panel(p).w(px(140.));
+        let mut list = panel(p).w(sp(140.));
         for (i, (label, m)) in [
             ("Auto", UnitMode::Auto),
             ("Hidden", UnitMode::Hidden),
@@ -898,7 +911,7 @@ impl Editor {
     }
 
     fn pop_byte_scale(&mut self, p: Pal, cx: &mut Context<Self>) -> AnyElement {
-        let mut list = panel(p).w(px(120.));
+        let mut list = panel(p).w(sp(120.));
         for (i, (label, s)) in [("Auto", ByteScale::Auto), ("KB", ByteScale::KB), ("MB", ByteScale::MB), ("GB", ByteScale::GB)]
             .into_iter()
             .enumerate()

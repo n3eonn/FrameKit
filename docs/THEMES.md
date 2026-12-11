@@ -30,7 +30,20 @@ It never changes layout, sizes, fonts (except Terminal), images, boxes you left 
 colors** (a "red above 80 °C" rule stays red). On the light Paper style a pale threshold color (yellow) is hard to read, so adjust such rules by hand there. Styles also set the card opacity, so a more transparent card (Minimal layout) becomes the style's card. It is a single undo step: **Ctrl+Z** restores the profile
 exactly. Restyling an already styled profile, or switching between styles, is stable.
 
+## UI size
+
+**Settings → Appearance → Size** scales the editor's controls and text from 85 % to 150 %. It never changes
+the canvas (its size is the zoom) or the overlay. Handy on 4K screens or from the sofa.
+
+## Previewing a style
+
+Hover a style in **Overlay style…** to see it on the canvas. Nothing is applied until you click.
+
 ## Other quality-of-life
 
+- **Ctrl+K** (or the magnifier in the status bar) opens the command palette: type a few letters to run any
+  action, add a widget, switch profile, restyle, change theme or UI size. Arrow keys and Enter, or click.
+  Initials work too ("gc" finds "GPU card").
 - **F1** (or the keyboard button in the status bar) lists every keyboard shortcut.
+- FrameKit reopens its window where you left it, including maximized, and recenters if that monitor is gone.
 - Deleting a profile asks first; **Settings → Reset** restores default settings and keeps your profiles.

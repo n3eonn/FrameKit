@@ -141,6 +141,7 @@ pub enum Modal {
     Diagnostics,
     Recording,
     Shortcuts,
+    Palette,
 }
 
 /// The global hotkeys that can be rebound in Settings.
@@ -174,6 +175,11 @@ pub struct Editor {
     pub redo: Vec<Document>,
     pub dirty_profile: Option<Instant>,
     pub dirty_settings: bool,
+    /// The overlay style under the mouse in the style menu (shown on the canvas, not applied).
+    pub style_preview: Option<framekit_core::styles::OverlayStyle>,
+    /// Highlighted row and last query of the command palette.
+    pub palette_sel: usize,
+    pub palette_query: String,
     pub clipboard: Vec<(std::collections::HashMap<NodeId, Node>, NodeId)>,
 
     // Canvas
@@ -268,6 +274,9 @@ impl Editor {
             redo: Vec::new(),
             dirty_profile: None,
             dirty_settings: false,
+            style_preview: None,
+            palette_sel: 0,
+            palette_query: String::new(),
             clipboard: Vec::new(),
             zoom: 0.5,
             pan: (40.0, 40.0),
@@ -943,6 +952,42 @@ impl Editor {
         c.enable_lhm = s.enable_lhm;
     }
 
+    /// Remembers where the window is so the next start opens it in the same place.
+    pub fn track_window(&mut self, window: &Window) {
+        use framekit_core::profile::WindowState;
+        if window.is_fullscreen() {
+            return;
+        }
+        let (b, maximized) = match window.window_bounds() {
+            WindowBounds::Windowed(b) => (b, false),
+            WindowBounds::Maximized(b) => (b, true),
+            WindowBounds::Fullscreen(_) => return,
+        };
+        let w = WindowState {
+            x: f32::from(b.origin.x),
+            y: f32::from(b.origin.y),
+            w: f32::from(b.size.width),
+            h: f32::from(b.size.height),
+            maximized,
+        };
+        // A minimized window reports a position far off screen; keep the last real one.
+        if w.x.abs() > 20000.0 || w.y.abs() > 20000.0 || w.w < 400.0 || w.h < 300.0 {
+            return;
+        }
+        if self.settings.window != Some(w) {
+            self.settings.window = Some(w);
+            self.dirty_settings = true;
+        }
+    }
+
+    pub fn set_ui_scale(&mut self, s: f32, cx: &mut Context<Self>) {
+        self.settings.ui_scale = s;
+        self.settings.sanitize();
+        crate::ui::set_scale(self.settings.ui_scale);
+        crate::theme::apply(self.settings.editor_theme, self.settings.accent, cx);
+        self.settings_changed(cx);
+    }
+
     pub fn set_editor_theme(&mut self, t: framekit_core::profile::EditorTheme, cx: &mut Context<Self>) {
         self.settings.editor_theme = t;
         crate::theme::apply(t, self.settings.accent, cx);
@@ -952,6 +997,7 @@ impl Editor {
     /// Recolors the whole profile with an overlay style (one undo step).
     pub fn apply_overlay_style(&mut self, style: framekit_core::styles::OverlayStyle, cx: &mut Context<Self>) {
         self.popover = None;
+        self.style_preview = None;
         self.edit(cx, move |d, _| framekit_core::styles::apply_style(d, style));
         self.notify(format!("Applied the {} overlay style (Ctrl+Z to undo)", style.label()));
     }

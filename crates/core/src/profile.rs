@@ -158,6 +158,34 @@ impl EditorTheme {
     }
 }
 
+/// Where the editor window was last (restored at start if it is still on a screen).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WindowState {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub maximized: bool,
+}
+
+impl WindowState {
+    /// Whether at least a 120x60 corner of the window lies on one of the `screens`
+    /// (x, y, w, h), so a monitor that is gone does not leave the window out of reach.
+    pub fn is_reachable(&self, screens: &[(f32, f32, f32, f32)]) -> bool {
+        if !(self.w >= 400.0 && self.h >= 300.0 && self.w <= 20000.0 && self.h <= 20000.0) {
+            return false;
+        }
+        screens.iter().any(|(sx, sy, sw, sh)| {
+            let ox = (self.x + self.w).min(sx + sw) - self.x.max(*sx);
+            let oy = (self.y + self.h).min(sy + sh) - self.y.max(*sy);
+            ox >= 120.0 && oy >= 60.0
+        })
+    }
+}
+
+/// UI scale choices offered in Settings (1.0 = 100 %).
+pub const UI_SCALES: [f32; 5] = [0.85, 1.0, 1.15, 1.3, 1.5];
+
 /// One-click accent colors offered in Settings → Appearance.
 pub const ACCENT_PRESETS: [(&str, u32); 8] = [
     ("Green", 0x4ADE80),
@@ -175,6 +203,9 @@ pub const ACCENT_PRESETS: [(&str, u32); 8] = [
 pub struct Settings {
     pub accent: Color,
     pub editor_theme: EditorTheme,
+    /// Scales the editor's controls and text (not the canvas or the overlay).
+    pub ui_scale: f32,
+    pub window: Option<WindowState>,
     pub active_profile: Option<String>,
     pub default_profile: Option<String>,
     pub overlay_enabled: bool,
@@ -221,6 +252,8 @@ impl Default for Settings {
         Self {
             accent: ACCENT,
             editor_theme: EditorTheme::Dark,
+            ui_scale: 1.0,
+            window: None,
             active_profile: None,
             default_profile: None,
             overlay_enabled: false,
@@ -260,6 +293,10 @@ impl Default for Settings {
 
 impl Settings {
     pub fn sanitize(&mut self) {
+        if self.ui_scale.is_nan() {
+            self.ui_scale = 1.0;
+        }
+        self.ui_scale = self.ui_scale.clamp(0.7, 2.0);
         self.overlay_hz = self.overlay_hz.clamp(1, 144);
         self.sensor_interval_ms = self.sensor_interval_ms.clamp(100, 5000);
         if self.grid_size.is_nan() || self.grid_size < 1.0 {
@@ -404,6 +441,39 @@ pub fn export_profile(p: &Profile) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_state_must_be_reachable() {
+        let screens = [(0.0, 0.0, 1920.0, 1080.0), (1920.0, 0.0, 1920.0, 1080.0)];
+        let on = |x, y| WindowState {
+            x,
+            y,
+            w: 1440.0,
+            h: 900.0,
+            maximized: false,
+        };
+        assert!(on(100.0, 50.0).is_reachable(&screens));
+        assert!(on(2000.0, 50.0).is_reachable(&screens), "second monitor");
+        assert!(on(-1300.0, 50.0).is_reachable(&screens), "mostly off the left edge but a corner remains");
+        assert!(!on(-1400.0, 50.0).is_reachable(&screens), "only a sliver would remain");
+        assert!(!on(5000.0, 0.0).is_reachable(&screens), "monitor unplugged");
+        assert!(!on(100.0, 1050.0).is_reachable(&screens), "below the screen");
+        assert!(!on(100.0, 100.0).is_reachable(&[]));
+        assert!(!WindowState { w: 10.0, ..on(0.0, 0.0) }.is_reachable(&screens), "nonsense size");
+    }
+
+    #[test]
+    fn ui_scale_is_sanitized() {
+        let mut s = Settings {
+            ui_scale: f32::NAN,
+            ..Settings::default()
+        };
+        s.sanitize();
+        assert_eq!(s.ui_scale, 1.0);
+        s.ui_scale = 9.0;
+        s.sanitize();
+        assert_eq!(s.ui_scale, 2.0);
+    }
 
     #[test]
     fn old_settings_load_with_the_dark_theme() {

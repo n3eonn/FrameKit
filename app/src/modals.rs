@@ -1,7 +1,7 @@
 //! Settings and the sensor browser.
 
 use framekit_core::metrics::{Availability, Category};
-use framekit_core::profile::{EditorTheme, Hotkey, VisibilityMode, ACCENT_PRESETS};
+use framekit_core::profile::{EditorTheme, Hotkey, VisibilityMode, ACCENT_PRESETS, UI_SCALES};
 use framekit_core::Color;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -174,7 +174,7 @@ impl Editor {
 
     fn update_body(&mut self, p: Pal, cx: &mut Context<Self>) -> AnyElement {
         let Some(r) = self.update.clone() else {
-            return div().p(px(16.)).child("No update available.").into_any_element();
+            return div().p(sp(16.)).child("No update available.").into_any_element();
         };
         let current = crate::update::version_label(crate::update::current_version());
         let mut notes = r.notes.trim().to_string();
@@ -185,31 +185,31 @@ impl Editor {
         div()
             .flex()
             .flex_col()
-            .gap(px(10.))
-            .p(px(16.))
-            .child(div().text_size(px(13.)).child(format!("FrameKit {} is available. You have {current}.", r.tag)))
+            .gap(sp(10.))
+            .p(sp(16.))
+            .child(div().text_size(sp(13.)).child(format!("FrameKit {} is available. You have {current}.", r.tag)))
             .when(!notes.is_empty(), |d| {
                 d.child(
                     div()
                         .id("upd-notes")
-                        .max_h(px(260.))
+                        .max_h(sp(260.))
                         .overflow_y_scroll()
-                        .p(px(8.))
-                        .rounded(px(4.))
+                        .p(sp(8.))
+                        .rounded(sp(4.))
                         .bg(p.raised)
-                        .text_size(px(11.))
+                        .text_size(sp(11.))
                         .text_color(p.muted)
                         .child(notes),
                 )
             })
-            .child(div().text_size(px(10.)).text_color(p.dim).child(
+            .child(div().text_size(sp(10.)).text_color(p.dim).child(
                 "The new FrameKit.exe is downloaded from this project's GitHub releases, checked against its published SHA-256 and replaces the current file. FrameKit then restarts; your profiles and settings are kept.",
             ))
             .child(if busy {
-                hstack().child(div().text_size(px(12.)).text_color(p.accent).child("Downloading and installing…"))
+                hstack().child(div().text_size(sp(12.)).text_color(p.accent).child("Downloading and installing…"))
             } else {
                 hstack()
-                    .gap(px(8.))
+                    .gap(sp(8.))
                     .child(button("upd-go", "Update and restart", p, true, cx, |e, window, cx| e.install_update(window, cx)))
                     .child(button("upd-later", "Later", p, false, cx, |e, _, cx| {
                         e.modal = None;
@@ -285,39 +285,39 @@ impl Editor {
 
     fn diagnostics_body(&mut self, p: Pal, cx: &mut Context<Self>) -> AnyElement {
         let Some(r) = self.diag_report.clone() else {
-            return div().p(px(16.)).child("No report.").into_any_element();
+            return div().p(sp(16.)).child("No report.").into_any_element();
         };
         div()
             .flex()
             .flex_col()
-            .gap(px(10.))
-            .p(px(16.))
+            .gap(sp(10.))
+            .p(sp(16.))
             .when_some(self.diag_reason.clone(), |d, reason| {
-                d.child(div().text_size(px(13.)).text_color(p.warn).child(reason)).child(
+                d.child(div().text_size(sp(13.)).text_color(p.warn).child(reason)).child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(sp(12.))
                         .child("Sending this report helps add support for this hardware. Nothing is sent unless you submit it."),
                 )
             })
-            .child(div().text_size(px(12.)).text_color(p.muted).child(
+            .child(div().text_size(sp(12.)).text_color(p.muted).child(
                 "\"Send on GitHub\" copies the report below and opens a new issue in your browser. Paste the report there (Ctrl+V), add what doesn't work, and click Submit. It contains no user, computer or window names and no file paths.",
             ))
             .child(
                 div()
                     .id("diag-text")
-                    .max_h(px(320.))
+                    .max_h(sp(320.))
                     .overflow_y_scroll()
-                    .p(px(8.))
-                    .rounded(px(4.))
+                    .p(sp(8.))
+                    .rounded(sp(4.))
                     .bg(p.raised)
                     .font_family(MONO)
-                    .text_size(px(10.))
+                    .text_size(sp(10.))
                     .text_color(p.muted)
                     .child(format!("{}\n\n{}", r.title, r.full)),
             )
             .child(
                 hstack()
-                    .gap(px(8.))
+                    .gap(sp(8.))
                     .child(button("diag-send", "Send on GitHub", p, true, cx, |e, _, cx| {
                         if let Some(r) = e.copy_diagnostics(cx) {
                             cx.open_url(&crate::diagnostics::issue_url(&r));
@@ -376,45 +376,46 @@ impl Editor {
                     ("P".into(), "Preview without selection and guides"),
                     ("K".into(), "Scale content when resizing"),
                     ("Alt while dragging".into(), "Turn off snapping"),
+                    ("Ctrl+K".into(), "Command palette: search every action"),
                     ("F1".into(), "This list"),
                 ],
             ),
         ];
-        let mut col = div().flex().flex_col().gap(px(14.)).p(px(16.));
+        let mut col = div().flex().flex_col().gap(sp(14.)).p(sp(16.));
         for (title, items) in groups {
             let mut g = div()
                 .flex()
                 .flex_col()
-                .gap(px(2.))
-                .child(div().text_size(px(10.)).text_color(p.dim).mb(px(4.)).child(title.to_uppercase()));
+                .gap(sp(2.))
+                .child(div().text_size(sp(10.)).text_color(p.dim).mb(sp(4.)).child(title.to_uppercase()));
             for (keys, what) in items {
                 g = g.child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(12.))
-                        .py(px(3.))
+                        .gap(sp(12.))
+                        .py(sp(3.))
                         .child(
-                            div().w(px(200.)).flex_none().child(
+                            div().w(sp(200.)).flex_none().child(
                                 div()
-                                    .px(px(6.))
-                                    .py(px(1.))
-                                    .rounded(px(3.))
+                                    .px(sp(6.))
+                                    .py(sp(1.))
+                                    .rounded(sp(3.))
                                     .bg(p.raised)
                                     .border_1()
                                     .border_color(p.border)
-                                    .text_size(px(11.))
+                                    .text_size(sp(11.))
                                     .font_family(MONO)
                                     .text_color(p.text)
                                     .child(keys),
                             ),
                         )
-                        .child(div().text_size(px(12.)).text_color(p.muted).child(what)),
+                        .child(div().text_size(sp(12.)).text_color(p.muted).child(what)),
                 );
             }
             col = col.child(g);
         }
-        col.child(div().text_size(px(10.)).text_color(p.dim).child("Editing and view shortcuts work while the canvas or the layer list has focus (click the canvas first if you were typing in a field). The global hotkeys can be changed in Settings."))
+        col.child(div().text_size(sp(10.)).text_color(p.dim).child("Editing and view shortcuts work while the canvas or the layer list has focus (click the canvas first if you were typing in a field). The global hotkeys can be changed in Settings."))
             .into_any_element()
     }
 
@@ -427,6 +428,7 @@ impl Editor {
             Modal::Diagnostics => ("Hardware report", self.diagnostics_body(p, cx), 620.),
             Modal::Recording => ("Recording finished", self.recording_body(p, cx), 520.),
             Modal::Shortcuts => ("Keyboard shortcuts", self.shortcuts_body(p), 560.),
+            Modal::Palette => ("Command palette", self.palette_body(p, window, cx), 620.),
         };
         Some(
             div()
@@ -453,9 +455,9 @@ impl Editor {
                         .occlude()
                         .flex()
                         .flex_col()
-                        .w(px(width))
+                        .w(sp(width))
                         .max_h(relative(0.86))
-                        .rounded(px(8.))
+                        .rounded(sp(8.))
                         .bg(p.panel)
                         .border_1()
                         .border_color(p.border_strong)
@@ -463,11 +465,11 @@ impl Editor {
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(
                             hstack()
-                                .px(px(14.))
-                                .h(px(42.))
+                                .px(sp(14.))
+                                .h(sp(42.))
                                 .border_b_1()
                                 .border_color(p.border)
-                                .child(div().flex_1().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(title))
+                                .child(div().flex_1().text_size(sp(13.)).font_weight(FontWeight::SEMIBOLD).child(title))
                                 .child(icon_btn("modal-close", "x", p, false, "Close (Esc)", cx, |e, _, cx| {
                                     e.modal = None;
                                     e.recording_hotkey = false;
@@ -501,13 +503,26 @@ impl Editor {
                     |e, t, _, cx| e.set_editor_theme(t, cx),
                 )))
                 .child(
+                    row("Size", p).child(segmented(
+                        "ui-scale",
+                        UI_SCALES
+                            .into_iter()
+                            .map(|v| ((v * 100.0).round() as u32, format!("{:.0} %", v * 100.0).into()))
+                            .collect(),
+                        &((s.ui_scale * 100.0).round() as u32),
+                        p,
+                        cx,
+                        |e, v, _, cx| e.set_ui_scale(v as f32 / 100.0, cx),
+                    )),
+                )
+                .child(
                     row("Accent", p)
-                        .child(div().flex().gap(px(6.)).children(ACCENT_PRESETS.into_iter().map(|(name, hex)| {
+                        .child(div().flex().gap(sp(6.)).children(ACCENT_PRESETS.into_iter().map(|(name, hex)| {
                             let c = Color::hex(hex);
                             let active = s.accent.with_alpha(255) == c;
                             div()
                                 .id(SharedString::from(format!("accent-{name}")))
-                                .size(px(20.))
+                                .size(sp(20.))
                                 .rounded_full()
                                 .bg(hsla(c))
                                 .cursor_pointer()
@@ -528,11 +543,11 @@ impl Editor {
                             });
                             cx.notify();
                         }))
-                        .child(div().text_size(px(11.)).font_family(MONO).text_color(p.muted).child(s.accent.to_hex())),
+                        .child(div().text_size(sp(11.)).font_family(MONO).text_color(p.muted).child(s.accent.to_hex())),
                 )
                 .child(
                     div()
-                        .text_size(px(10.))
+                        .text_size(sp(10.))
                         .text_color(p.dim)
                         .child("The editor theme only changes FrameKit's window. To restyle the overlay itself, use Overlay style in the profile menu."),
                 ),
@@ -549,7 +564,7 @@ impl Editor {
         let can_task = framekit_native::util::can_elevate_as_self() && !framekit_native::util::running_as_other_user();
         col = col.child(
             section("Administrator rights", p)
-                .child(div().text_size(px(12.)).text_color(fcolor).child(ftext))
+                .child(div().text_size(sp(12.)).text_color(fcolor).child(ftext))
                 .when(fneeds || !cs.elevated, |d| {
                     d.child(button("elevate", "Restart as administrator", p, true, cx, |e, _, cx| e.restart_as_admin(cx)))
                 })
@@ -559,7 +574,7 @@ impl Editor {
                             e.settings.run_as_admin = on;
                             e.settings_changed(cx);
                         }))
-                        .child(div().text_size(px(11.)).text_color(p.dim).child("Ask for administrator rights when FrameKit starts")),
+                        .child(div().text_size(sp(11.)).text_color(p.dim).child("Ask for administrator rights when FrameKit starts")),
                 )
                 .when(can_task, |d| {
                     d                .child(
@@ -575,15 +590,15 @@ impl Editor {
                             }
                             cx.notify();
                         }))
-                        .child(div().text_size(px(11.)).text_color(p.dim).child("Start elevated through a scheduled task (one UAC prompt now, none later)")),
+                        .child(div().text_size(sp(11.)).text_color(p.dim).child("Start elevated through a scheduled task (one UAC prompt now, none later)")),
                     )
                 })
                 .when(!can_task, |d| {
-                    d.child(div().text_size(px(10.)).text_color(p.dim).child(
+                    d.child(div().text_size(sp(10.)).text_color(p.dim).child(
                         "Your Windows account is a standard account and elevates with another account's password, so FrameKit asks once per start. Your profiles and settings stay in your own folder.",
                     ))
                 })
-                .child(div().text_size(px(10.)).text_color(p.dim).child(format!("Running elevated: {}. FPS and frametimes come from DXGI/D3D9/DxgKrnl present events, the same data PresentMon uses. Nothing is injected into games.", if cs.elevated { "yes" } else { "no" }))),
+                .child(div().text_size(sp(10.)).text_color(p.dim).child(format!("Running elevated: {}. FPS and frametimes come from DXGI/D3D9/DxgKrnl present events, the same data PresentMon uses. Nothing is injected into games.", if cs.elevated { "yes" } else { "no" }))),
         );
 
         // Overlay
@@ -633,10 +648,10 @@ impl Editor {
                                 cx.notify();
                             },
                         ))
-                        .child(div().text_size(px(10.)).text_color(p.dim).child("Show/hide in game")),
+                        .child(div().text_size(sp(10.)).text_color(p.dim).child("Show/hide in game")),
                 )
                 .when_some(st.hotkey_error.clone(), |d, err| {
-                    d.child(div().text_size(px(11.)).text_color(p.warn).child(err))
+                    d.child(div().text_size(sp(11.)).text_color(p.warn).child(err))
                 })
                 .child(
                     row("Record", p)
@@ -657,10 +672,10 @@ impl Editor {
                                 cx.notify();
                             },
                         ))
-                        .child(div().text_size(px(10.)).text_color(p.dim).child("Start/stop a benchmark recording (CSV)")),
+                        .child(div().text_size(sp(10.)).text_color(p.dim).child("Start/stop a benchmark recording (CSV)")),
                 )
                 .when_some(st.record_hotkey_error.clone(), |d, err| {
-                    d.child(div().text_size(px(11.)).text_color(p.warn).child(err))
+                    d.child(div().text_size(sp(11.)).text_color(p.warn).child(err))
                 })
                 .child(
                     row("Auto-detect", p)
@@ -670,7 +685,7 @@ impl Editor {
                         }))
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(sp(11.))
                                 .text_color(p.dim)
                                 .child("Attach to the focused game when no target is fixed"),
                         ),
@@ -681,7 +696,7 @@ impl Editor {
                             e.settings.auto_switch_profiles = on;
                             e.settings_changed(cx);
                         }))
-                        .child(div().text_size(px(11.)).text_color(p.dim).child("Switch profile automatically per game")),
+                        .child(div().text_size(sp(11.)).text_color(p.dim).child("Switch profile automatically per game")),
                 ),
         );
 
@@ -719,7 +734,7 @@ impl Editor {
                         e.settings_changed(cx);
                     })))
                     .when(gpus.len() > 1 && s.gpu.is_none(), |d| {
-                        d.child(div().text_size(px(10.)).text_color(p.dim).child(format!(
+                        d.child(div().text_size(sp(10.)).text_color(p.dim).child(format!(
                             "Auto uses {} (the GPU games render on).",
                             gpus.get(cs.auto_gpu).cloned().unwrap_or_default()
                         )))
@@ -748,10 +763,10 @@ impl Editor {
                         #[allow(unreachable_patterns)]
                         _ => ("unavailable".to_string(), p.dim),
                     };
-                    d.child(row("Laptop", p).child(div().text_size(px(11.)).text_color(p.muted).child(model)).child(pill("firmware", if matches!(a, Availability::Available) { p.accent } else { p.dim })))
-                        .child(div().text_size(px(10.)).text_color(color).child(text))
+                    d.child(row("Laptop", p).child(div().text_size(sp(11.)).text_color(p.muted).child(model)).child(pill("firmware", if matches!(a, Availability::Available) { p.accent } else { p.dim })))
+                        .child(div().text_size(sp(10.)).text_color(color).child(text))
                 })
-                .child(div().text_size(px(10.)).text_color(p.dim).child("HWiNFO (Settings → Shared Memory Support) and LibreHardwareMonitor are optional extra sources, e.g. for GPU hotspot, GPU power in watts on AMD/Intel, fans and voltages. GPU temperature and clocks work without them on WDDM 2.4+ drivers.")),
+                .child(div().text_size(sp(10.)).text_color(p.dim).child("HWiNFO (Settings → Shared Memory Support) and LibreHardwareMonitor are optional extra sources, e.g. for GPU hotspot, GPU power in watts on AMD/Intel, fans and voltages. GPU temperature and clocks work without them on WDDM 2.4+ drivers.")),
         );
 
         // Built-in CPU temperature / power (PawnIO)
@@ -765,14 +780,14 @@ impl Editor {
         let running = matches!(cs.pawnio, Some(Ok(())));
         col = col.child(
             section("CPU temperature & power", p)
-                .child(div().text_size(px(12.)).text_color(pc).child(pt))
+                .child(div().text_size(sp(12.)).text_color(pc).child(pt))
                 .when(!running, |d| {
                     d.child(
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(6.))
-                            .child(div().text_size(px(11.)).text_color(p.muted).child("Windows has no API for CPU temperature (CPU power comes from the Windows energy meter on Windows 11; supported gaming laptops also report temperature through their firmware). FrameKit reads the CPU's thermal and energy registers through PawnIO, the signed open-source driver LibreHardwareMonitor uses. Its modules only allow reading those registers."))
+                            .gap(sp(6.))
+                            .child(div().text_size(sp(11.)).text_color(p.muted).child("Windows has no API for CPU temperature (CPU power comes from the Windows energy meter on Windows 11; supported gaming laptops also report temperature through their firmware). FrameKit reads the CPU's thermal and energy registers through PawnIO, the signed open-source driver LibreHardwareMonitor uses. Its modules only allow reading those registers."))
                             .child(
                                 hstack()
                                     .child(pill(if driver { "1. Driver installed" } else { "1. Driver missing" }, if driver { p.accent } else { p.warn }))
@@ -811,7 +826,7 @@ impl Editor {
                                     }),
                             )
                             .child(pill(if cs.elevated { "3. Running as administrator" } else { "3. Needs administrator" }, if cs.elevated { p.accent } else { p.warn }))
-                            .child(div().text_size(px(10.)).text_color(p.dim).child(format!(
+                            .child(div().text_size(sp(10.)).text_color(p.dim).child(format!(
                                 "Driver: official signed installer {} from github.com/namazso/PawnIO.Setup (pawnio.eu), checksum-verified. Modules: official signed release {} from github.com/namazso/PawnIO.Modules (LGPL-2.1).",
                                 framekit_native::pawnio::DRIVER_RELEASE,
                                 framekit_native::pawnio::MODULES_RELEASE
@@ -829,7 +844,7 @@ impl Editor {
         let has_update = self.update.is_some();
         col = col.child(
             section("Updates", p)
-                .child(div().text_size(px(12.)).text_color(ucolor).child(utext))
+                .child(div().text_size(sp(12.)).text_color(ucolor).child(utext))
                 .child(
                     row("Check", p)
                         .child(toggle("s-upd", s.check_updates, p, cx, |e, on, _, cx| {
@@ -838,7 +853,7 @@ impl Editor {
                         }))
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(sp(11.))
                                 .text_color(p.dim)
                                 .child("Look for new versions on GitHub and ask before updating"),
                         ),
@@ -871,12 +886,12 @@ impl Editor {
                         }))
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(sp(11.))
                                 .text_color(p.dim)
                                 .child("Suggest a hardware report when a sensor or FPS doesn't work on this PC"),
                         ),
                 )
-                .child(div().text_size(px(10.)).text_color(p.dim).child(
+                .child(div().text_size(sp(10.)).text_color(p.dim).child(
                     "The report lists FrameKit's version, Windows build, PC model, CPU, GPUs and which sensors and FPS sources work. It is never sent automatically: you review it and submit it as a GitHub issue yourself. No names or file paths are included.",
                 ))
                 .when(s.share_diagnostics, |d| {
@@ -895,7 +910,7 @@ impl Editor {
                         }))
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(sp(11.))
                                 .text_color(p.dim)
                                 .child("Closing the window keeps FrameKit running in the tray"),
                         ),
@@ -906,7 +921,7 @@ impl Editor {
                             e.settings.start_minimized = on;
                             e.settings_changed(cx);
                         }))
-                        .child(div().text_size(px(11.)).text_color(p.dim).child("Start in the tray")),
+                        .child(div().text_size(sp(11.)).text_color(p.dim).child("Start in the tray")),
                 ),
         );
 
@@ -916,9 +931,9 @@ impl Editor {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(3.))
+                    .gap(sp(3.))
                     .font_family(MONO)
-                    .text_size(px(11.))
+                    .text_size(sp(11.))
                     .text_color(p.muted)
                     .child(format!(
                         "Overlay render   {:.3} ms avg · {:.3} ms max · {:.1} frames/s",
@@ -937,7 +952,7 @@ impl Editor {
                         div()
                             .text_color(p.dim)
                             .font_family(crate::theme::SANS)
-                            .text_size(px(10.))
+                            .text_size(sp(10.))
                             .child("Measured live in this process. The overlay redraws only when values change and stops rendering while hidden."),
                     ),
             ),
@@ -945,11 +960,11 @@ impl Editor {
         col = col.child(
             section("Reset", p).child(
                 hstack()
-                    .gap(px(10.))
+                    .gap(sp(10.))
                     .child(button("s-reset", "Reset settings…", p, false, cx, |e, w, cx| e.confirm_reset_settings(w, cx)))
                     .child(
                         div()
-                            .text_size(px(10.))
+                            .text_size(sp(10.))
                             .text_color(p.dim)
                             .child("Restores every setting to its default. Profiles, their game assignments and the chosen game stay."),
                     ),
@@ -980,7 +995,7 @@ impl Editor {
             }
             let cat = (s.category, s.device.clone());
             if last.as_ref() != Some(&cat) {
-                rows = rows.child(div().px(px(14.)).pt(px(10.)).pb(px(3.)).text_size(px(10.)).text_color(p.dim).child(format!(
+                rows = rows.child(div().px(sp(14.)).pt(sp(10.)).pb(sp(3.)).text_size(sp(10.)).text_color(p.dim).child(format!(
                     "{}{}",
                     s.category.label().to_uppercase(),
                     s.device.as_ref().map(|d| format!("  ·  {d}")).unwrap_or_default()
@@ -1009,14 +1024,14 @@ impl Editor {
                     .id(SharedString::from(format!("sen-{i}")))
                     .flex()
                     .items_center()
-                    .gap(px(10.))
-                    .px(px(14.))
-                    .min_h(px(26.))
-                    .text_size(px(12.))
+                    .gap(sp(10.))
+                    .px(sp(14.))
+                    .min_h(sp(26.))
+                    .text_size(sp(12.))
                     .hover(|st| st.bg(p.hover))
                     .child(
                         div()
-                            .w(px(230.))
+                            .w(sp(230.))
                             .flex_none()
                             .overflow_hidden()
                             .whitespace_nowrap()
@@ -1025,37 +1040,37 @@ impl Editor {
                     )
                     .child(
                         div()
-                            .w(px(180.))
+                            .w(sp(180.))
                             .flex_none()
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
                             .font_family(MONO)
-                            .text_size(px(11.))
+                            .text_size(sp(11.))
                             .text_color(p.dim)
                             .child(s.id.clone()),
                     )
                     .child(
                         div()
-                            .w(px(150.))
+                            .w(sp(150.))
                             .flex_none()
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .text_size(px(11.))
+                            .text_size(sp(11.))
                             .text_color(p.muted)
                             .child(s.source.clone()),
                     )
-                    .child(div().w(px(110.)).flex_none().font_family(MONO).child(value))
+                    .child(div().w(sp(110.)).flex_none().font_family(MONO).child(value))
                     .child(pill(status, color))
                     .child(
                         div()
                             .flex_1()
-                            .min_w(px(0.))
+                            .min_w(sp(0.))
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .text_size(px(10.))
+                            .text_size(sp(10.))
                             .text_color(p.dim)
                             .child(reason),
                     )
@@ -1072,16 +1087,16 @@ impl Editor {
             .flex_col()
             .child(
                 hstack()
-                    .px(px(14.))
-                    .py(px(8.))
+                    .px(sp(14.))
+                    .py(sp(8.))
                     .border_b_1()
                     .border_color(p.border)
                     .child(icon("search", 13., p.dim))
-                    .child(div().w(px(320.)).child(field(&search, p, false)))
-                    .child(div().text_size(px(11.)).text_color(p.dim).child(format!("{live} of {total} sensors live"))),
+                    .child(div().w(sp(320.)).child(field(&search, p, false)))
+                    .child(div().text_size(sp(11.)).text_color(p.dim).child(format!("{live} of {total} sensors live"))),
             )
             .child(rows)
-            .child(div().p(px(14.)).text_size(px(10.)).text_color(p.dim).child("Ids can be used in any widget, expression or text template. gpu.* refers to the GPU selected in Settings; gpu0.*, gpu1.* address a specific adapter."))
+            .child(div().p(sp(14.)).text_size(sp(10.)).text_color(p.dim).child("Ids can be used in any widget, expression or text template. gpu.* refers to the GPU selected in Settings; gpu0.*, gpu1.* address a specific adapter."))
             .into_any_element()
     }
 }
