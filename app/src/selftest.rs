@@ -457,6 +457,15 @@ pub fn run(view: Entity<Editor>, dir: String, window: &mut Window, cx: &mut App)
                 e.is_recording()
             });
             check!(started.unwrap_or(false), "record button starts a recording");
+            // The in-game hotkey path: the overlay thread counts presses, the ticker toggles.
+            let _ = view.update_in(cx, |e, _, cx| {
+                e.toggle_recording(cx); // stop (summary)
+                e.modal = None;
+            });
+            let _ = view.update_in(cx, |e, _, _| e.shared.record_presses.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+            wait(400).await;
+            let by_key = view.update_in(cx, |e, _, _| e.is_recording()).unwrap_or(false);
+            check!(by_key, "recording hotkey starts a recording");
             wait(300).await;
             let _ = writeln!(log, "screenshot {}", shot(&dir, "07b-recording"));
             let r = view.update_in(cx, |e, _, cx| {

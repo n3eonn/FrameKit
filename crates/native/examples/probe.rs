@@ -65,6 +65,11 @@ fn main() {
                     h: 80,
                 };
                 println!("badge capture: {:?}", framekit_native::diag::capture_png(cap, &path));
+                // After stopping, the badge must disappear (the dirty region covers it).
+                *shared.recording.lock() = None;
+                std::thread::sleep(Duration::from_millis(1500));
+                let after = path.replace(".png", "-after.png");
+                println!("badge after stop: {:?}", framekit_native::diag::capture_png(cap, &after));
             }
             let r = m[0].rect;
             let probe = (r.x + r.w - 150, r.y + 100);

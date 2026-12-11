@@ -133,8 +133,6 @@ pub struct GpuCollector {
     per_engine: HashMap<(String, String), f64>,
     /// Kernel adapter handles, one per adapter (`None` where it could not be opened).
     kmt: Vec<Option<KmtAdapter>>,
-    /// What the kernel reported at startup, for the sensor browser.
-    kmt_seen: Vec<KmtSample>,
 }
 
 impl GpuCollector {
@@ -173,7 +171,6 @@ impl GpuCollector {
                 }
             }
         }
-        let kmt_seen = kmt.iter().map(|k| k.as_ref().map(KmtAdapter::sample).unwrap_or_default()).collect();
         let mut query = Query::new();
         let (engine, dedicated) = match query.as_mut() {
             Some(q) => (
@@ -195,7 +192,6 @@ impl GpuCollector {
             scratch: Vec::new(),
             per_engine: HashMap::new(),
             kmt,
-            kmt_seen,
         }
     }
 
@@ -220,7 +216,9 @@ impl GpuCollector {
             let p = format!("gpu{}", a.index);
             let dev = a.name.clone();
             let nv = a.nvml_index.is_some();
-            let seen = self.kmt_seen.get(a.index).copied().unwrap_or_default();
+            // Sampled now (the catalog is rebuilt every few seconds), so a GPU that woke up
+            // since start is described correctly.
+            let seen = self.kmt_sample(a.index);
             // `kmt`: whether the kernel perf data reported this reading for the adapter.
             let nv_or = |id: &str, label: &str, unit: Unit, other: Availability, kmt: bool| {
                 let source = if nv {
@@ -377,6 +375,9 @@ impl GpuCollector {
                 set(tel, "memclock", k.mem_clock_mhz, Unit::MHz);
                 set(tel, "power.pct", k.power_pct, Unit::Percent);
                 set(tel, "fan.rpm", k.fan_rpm, Unit::Rpm);
+                // Watts only ever come from a provider; clear them so a provider that stops
+                // (HWiNFO's free shared memory ends after 12 h) does not leave a stale value.
+                set(tel, "power", None, Unit::Watts);
             }
             set(tel, "util", util, Unit::Percent);
             set(tel, "vram.used", vram_used, Unit::Bytes);
