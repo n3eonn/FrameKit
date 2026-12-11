@@ -207,9 +207,10 @@ fn open_or_focus(shared: &Arc<Shared>, cx: &mut App) {
             selftest::run(view.clone(), dir, window, cx);
         }
         let v2 = view.clone();
-        window.on_window_should_close(cx, move |_, cx| {
+        window.on_window_should_close(cx, move |w, cx| {
             // Persist before the window goes away; the app keeps running in the tray.
             v2.update(cx, |e, _| {
+                e.track_window(w);
                 e.flush_profile();
                 e.flush_settings();
             });

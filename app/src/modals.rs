@@ -470,11 +470,7 @@ impl Editor {
                                 .border_b_1()
                                 .border_color(p.border)
                                 .child(div().flex_1().text_size(sp(13.)).font_weight(FontWeight::SEMIBOLD).child(title))
-                                .child(icon_btn("modal-close", "x", p, false, "Close (Esc)", cx, |e, _, cx| {
-                                    e.modal = None;
-                                    e.recording_hotkey = false;
-                                    cx.notify();
-                                })),
+                                .child(icon_btn("modal-close", "x", p, false, "Close (Esc)", cx, |e, w, cx| e.close_modal(w, cx))),
                         )
                         .child(div().id("modal-body").flex_1().overflow_y_scroll().child(body)),
                 )

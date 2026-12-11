@@ -680,8 +680,7 @@ impl Editor {
         // Ctrl+K opens the command palette from anywhere (also while typing in a field).
         if ctrl && key == "k" {
             if self.modal == Some(Modal::Palette) {
-                self.modal = None;
-                cx.notify();
+                self.close_modal(window, cx);
             } else {
                 self.open_palette(window, cx);
             }
@@ -702,7 +701,9 @@ impl Editor {
             }
         }
         if key == "escape" {
-            if self.popover.take().is_some() || self.modal.take().is_some() {
+            if self.popover.take().is_some() {
+            } else if self.modal.is_some() {
+                self.close_modal(window, cx);
             } else if self.preview {
                 self.preview = false;
             } else {

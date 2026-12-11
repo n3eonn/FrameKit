@@ -13,6 +13,9 @@ use crate::editor::{Editor, Modal};
 use crate::theme::{Pal, MONO};
 use crate::ui::*;
 
+/// Rows shown (and selectable) at most.
+const PALETTE_ROWS: usize = 60;
+
 type Run = Rc<dyn Fn(&mut Editor, &mut Window, &mut Context<Editor>)>;
 
 #[derive(Clone)]
@@ -82,6 +85,17 @@ fn cmd(group: &'static str, title: impl Into<String>, keys: &'static str, run: i
 }
 
 impl Editor {
+    /// Closes the dialog; after the palette the keyboard goes back to the canvas, so editing
+    /// shortcuts (Delete, arrows, Ctrl+Z) work right away instead of typing into the search field.
+    pub fn close_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let was = self.modal.take();
+        self.recording_hotkey = false;
+        if was == Some(Modal::Palette) {
+            window.focus(&self.focus, cx);
+        }
+        cx.notify();
+    }
+
     pub fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.popover = None;
         self.modal = Some(Modal::Palette);
@@ -218,19 +232,20 @@ impl Editor {
         let hits = filter(&commands, &q);
         let Some(&i) = hits.get(n) else { return };
         let run = commands[i].run.clone();
-        self.modal = None;
-        cx.notify();
+        self.close_modal(window, cx);
         run(self, window, cx);
     }
 
     /// Moves the highlighted row (arrow keys); wraps around.
     pub fn palette_move(&mut self, delta: isize, cx: &mut Context<Self>) {
         let q = self.input_text("search_palette", cx);
-        let n = filter(&self.commands(), &q).len() as isize;
+        // Only the rows that are drawn can be selected.
+        let n = filter(&self.commands(), &q).len().min(PALETTE_ROWS) as isize;
         if n == 0 {
             return;
         }
         self.palette_sel = (self.palette_sel as isize + delta).rem_euclid(n) as usize;
+        self.palette_scroll.scroll_to_item(self.palette_sel);
         cx.notify();
     }
 
@@ -243,10 +258,17 @@ impl Editor {
         }
         let commands = self.commands();
         let hits = filter(&commands, &q);
-        self.palette_sel = self.palette_sel.min(hits.len().saturating_sub(1));
+        self.palette_sel = self.palette_sel.min(hits.len().min(PALETTE_ROWS).saturating_sub(1));
         let sel = self.palette_sel;
 
-        let mut list = div().id("palette-list").flex().flex_col().p(sp(6.)).max_h(sp(420.)).overflow_y_scroll();
+        let mut list = div()
+            .id("palette-list")
+            .flex()
+            .flex_col()
+            .p(sp(6.))
+            .max_h(sp(420.))
+            .overflow_y_scroll()
+            .track_scroll(&self.palette_scroll);
         if hits.is_empty() {
             list = list.child(
                 div()
@@ -256,7 +278,7 @@ impl Editor {
                     .child("No command matches. Try a shorter word."),
             );
         }
-        for (row, &i) in hits.iter().enumerate().take(60) {
+        for (row, &i) in hits.iter().enumerate().take(PALETTE_ROWS) {
             let c = &commands[i];
             let active = row == sel;
             list = list.child(

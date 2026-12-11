@@ -180,6 +180,7 @@ pub struct Editor {
     /// Highlighted row and last query of the command palette.
     pub palette_sel: usize,
     pub palette_query: String,
+    pub palette_scroll: ScrollHandle,
     pub clipboard: Vec<(std::collections::HashMap<NodeId, Node>, NodeId)>,
 
     // Canvas
@@ -277,6 +278,7 @@ impl Editor {
             style_preview: None,
             palette_sel: 0,
             palette_query: String::new(),
+            palette_scroll: ScrollHandle::new(),
             clipboard: Vec::new(),
             zoom: 0.5,
             pan: (40.0, 40.0),
@@ -801,6 +803,7 @@ impl Editor {
                 this.settings.overlay_enabled = old.overlay_enabled;
                 this.settings.skipped_update = old.skipped_update;
                 this.settings.diagnostics_prompted = old.diagnostics_prompted;
+                crate::ui::set_scale(this.settings.ui_scale);
                 crate::theme::apply(this.settings.editor_theme, this.settings.accent, cx);
                 this.settings_changed(cx);
                 this.notify("Settings reset to defaults");

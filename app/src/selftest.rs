@@ -562,6 +562,23 @@ pub fn run(view: Entity<Editor>, dir: String, window: &mut Window, cx: &mut App)
             });
             wait(400).await;
             let _ = writeln!(log, "screenshot {}", shot(&dir, "10-palette-search"));
+            // Arrow keys: a broader query has several rows to move through.
+            let _ = view.update_in(cx, |e, w, cx| {
+                let input = e.input("search_palette", w, cx);
+                input.update(cx, |s, cx| s.set_value("restyle", w, cx));
+            });
+            wait(300).await;
+            let _ = cx.update(|w, cx| {
+                w.dispatch_keystroke(gpui_kit::Keystroke::parse("down").unwrap(), cx);
+            });
+            wait(200).await;
+            let moved = view.update_in(cx, |e, _, _| e.palette_sel).ok();
+            check!(moved == Some(1), "palette: the Down key moves the highlighted row ({moved:?})");
+            let _ = view.update_in(cx, |e, w, cx| {
+                let input = e.input("search_palette", w, cx);
+                input.update(cx, |s, cx| s.set_value("restyle neon", w, cx));
+            });
+            wait(300).await;
             let _ = cx.update(|w, cx| {
                 w.dispatch_keystroke(gpui_kit::Keystroke::parse("enter").unwrap(), cx);
             });
@@ -572,7 +589,15 @@ pub fn run(view: Entity<Editor>, dir: String, window: &mut Window, cx: &mut App)
                     r.map(|(closed, changed)| closed && changed).unwrap_or(false),
                     "palette: typing a command and pressing Enter runs it"
                 );
-                let _ = view.update_in(cx, |e, w, cx| e.undo(w, cx));
+                // Focus is back on the canvas, so a real Ctrl+Z undoes it (not the search field).
+                let focused = view.update_in(cx, |e, w, _| e.focus.is_focused(w));
+                check!(focused.unwrap_or(false), "after the palette closes, the canvas has keyboard focus");
+                let _ = cx.update(|w, cx| {
+                    w.dispatch_keystroke(gpui_kit::Keystroke::parse("ctrl-z").unwrap(), cx);
+                });
+                wait(300).await;
+                let restored = view.update_in(cx, |e, _, _| *e.doc() == before);
+                check!(restored.unwrap_or(false), "a real Ctrl+Z right after the palette restores the document");
             }
 
             // 9a'. Overlay style: one undo step restores the document exactly.
