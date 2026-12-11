@@ -56,6 +56,8 @@ pub struct Adapter {
     pub sleeps: bool,
     /// A paravirtualized GPU (Hyper-V GPU-P, WSL-style guests): vendor libraries do not work.
     pub paravirtual: bool,
+    /// An integrated GPU (shares the CPU package; its "chip power" includes the CPU).
+    pub integrated: bool,
 }
 
 pub fn enumerate_adapters() -> Vec<Adapter> {
@@ -85,6 +87,7 @@ pub fn enumerate_adapters() -> Vec<Adapter> {
             pnp: None,
             sleeps: false,
             paravirtual: false,
+            integrated: false,
         });
     }
     out
@@ -194,6 +197,11 @@ pub struct GpuCollector {
     per_engine: HashMap<(String, String), f64>,
     /// Kernel adapter handles, one per adapter (`None` where it could not be opened).
     kmt: Vec<Option<KmtAdapter>>,
+    /// AMD ADL (power-management log) and each adapter's ADL index.
+    adl: Option<crate::adl::Adl>,
+    adl_index: Vec<Option<i32>>,
+    /// The last ADL reading per adapter (for the sensor catalog).
+    adl_last: Vec<crate::adl::AdlSample>,
     /// NVML not loaded yet because the NVIDIA GPU was powered off (loading it would wake it).
     nvml_deferred: bool,
     /// NVML readings that returned NotSupported, per adapter; not asked again.
@@ -243,6 +251,7 @@ impl GpuCollector {
             let flags = k.adapter_type();
             a.sleeps = crate::kmt::sleeps_when_idle(flags);
             a.paravirtual = flags & crate::kmt::adapter_flags::PARAVIRTUALIZED != 0;
+            a.integrated = flags & crate::kmt::adapter_flags::HYBRID_INTEGRATED != 0 || a.dedicated < 1 << 30;
             a.pnp = k.pnp_instance();
         }
         let power_state: Vec<Option<u32>> = adapters.iter().map(|a| a.pnp.as_deref().and_then(crate::kmt::device_power_state)).collect();
@@ -266,6 +275,27 @@ impl GpuCollector {
         if let Some(n) = &nvml {
             attach_nvml(n, &mut adapters);
         }
+        let has_amd = adapters.iter().any(|a| a.vendor == Vendor::Amd && !a.paravirtual);
+        let adl = if has_amd {
+            match crate::adl::Adl::load() {
+                Ok(a) => Some(a),
+                Err(e) => {
+                    crate::util::log(format!("AMD ADL unavailable: {e}"));
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let adl_index: Vec<Option<i32>> = adapters
+            .iter()
+            .map(|a| {
+                let adl = adl.as_ref()?;
+                (a.vendor == Vendor::Amd).then_some(())?;
+                adl.find(a.pnp.as_deref()?)
+            })
+            .collect();
+        let n_adapters = adapters.len();
         let mut query = Query::new();
         let (engine, dedicated) = match query.as_mut() {
             Some(q) => (
@@ -288,6 +318,9 @@ impl GpuCollector {
             per_engine: HashMap::new(),
             kmt,
             nvml_deferred,
+            adl,
+            adl_index,
+            adl_last: vec![Default::default(); n_adapters],
             unsupported: Default::default(),
             power_state,
             target_pid: 0,
@@ -405,6 +438,32 @@ impl GpuCollector {
             out.push(nv_or("power.pct", "Power (% of limit)", Unit::Percent, provider(), seen.power_pct.is_some()));
             out.push(nv_or("fan", "Fan speed", Unit::Percent, provider(), false));
             out.push(nv_or("fan.rpm", "Fan RPM", Unit::Rpm, provider(), seen.fan_rpm.is_some()));
+            out.push(
+                SensorInfo::new(format!("{p}.memtemp"), "Memory temperature", Category::Gpu, "—", Unit::Celsius)
+                    .device(dev.clone())
+                    .availability(provider()),
+            );
+            // Readings AMD's ADL reports for this adapter.
+            let adl = self.adl_last.get(a.index).copied().unwrap_or_default();
+            for (id, has) in [
+                ("temp", adl.temp_c.is_some()),
+                ("hotspot", adl.hotspot_c.is_some()),
+                ("memtemp", adl.mem_temp_c.is_some()),
+                ("clock", adl.core_clock_mhz.is_some()),
+                ("memclock", adl.mem_clock_mhz.is_some()),
+                ("power", adl.power_w.is_some()),
+                ("fan.rpm", adl.fan_rpm.is_some()),
+                ("fan", adl.fan_pct.is_some()),
+            ] {
+                if !has {
+                    continue;
+                }
+                let full = format!("{p}.{id}");
+                if let Some(si) = out.iter_mut().find(|s| s.id == full) {
+                    si.availability = Availability::Available;
+                    si.source = "AMD ADL".into();
+                }
+            }
         }
         if self.adapters.iter().any(|a| a.vendor == Vendor::Nvidia && a.nvml_index.is_none()) {
             if let Some(e) = &self.nvml_error {
@@ -486,7 +545,7 @@ impl GpuCollector {
             let off = a.sleeps && is_off(self.power_state[a.index]);
             tel.set_text(&format!("{p}.state"), if off { "off" } else { "on" });
             if off {
-                for id in ["temp", "clock", "memclock", "power", "power.pct", "fan", "fan.rpm"] {
+                for id in ["temp", "hotspot", "memtemp", "clock", "memclock", "power", "power.pct", "fan", "fan.rpm"] {
                     set(tel, id, None, Unit::None);
                 }
                 set(tel, "util", Some(0.0), Unit::Percent);
@@ -539,10 +598,31 @@ impl GpuCollector {
                 set(tel, "memclock", k.mem_clock_mhz, Unit::MHz);
                 set(tel, "power.pct", k.power_pct, Unit::Percent);
                 set(tel, "fan.rpm", k.fan_rpm, Unit::Rpm);
-                // Watts only ever come from a provider; clear them so a provider that stops
+                // Watts come from ADL or a provider; clear them so a provider that stops
                 // (HWiNFO's free shared memory ends after 12 h) does not leave a stale value.
                 set(tel, "power", None, Unit::Watts);
+                set(tel, "fan", None, Unit::Percent);
             }
+            // AMD: the driver's power-management log (edge/hotspot temperature, clocks,
+            // watts, fan) overrides the kernel perf data where it reports a value.
+            let adl = match (self.adl.as_ref(), self.adl_index[a.index]) {
+                (Some(adl), Some(i)) => adl.pmlog(i).map(|l| crate::adl::decode(&l, a.integrated)).unwrap_or_default(),
+                _ => Default::default(),
+            };
+            self.adl_last[a.index] = adl;
+            set(tel, "hotspot", adl.hotspot_c, Unit::Celsius);
+            set(tel, "memtemp", adl.mem_temp_c, Unit::Celsius);
+            let mut over = |id: &str, v: Option<f64>, u: Unit| {
+                if v.is_some() {
+                    set(tel, id, v, u);
+                }
+            };
+            over("temp", adl.temp_c, Unit::Celsius);
+            over("clock", adl.core_clock_mhz, Unit::MHz);
+            over("memclock", adl.mem_clock_mhz, Unit::MHz);
+            over("power", adl.power_w, Unit::Watts);
+            over("fan.rpm", adl.fan_rpm, Unit::Rpm);
+            over("fan", adl.fan_pct, Unit::Percent);
             set(tel, "util", util, Unit::Percent);
             set(tel, "vram.used", vram_used, Unit::Bytes);
             set(tel, "vram.total", vram_total, Unit::Bytes);
@@ -577,6 +657,7 @@ mod tests {
             pnp: None,
             sleeps: false,
             paravirtual: false,
+            integrated: false,
         }
     }
 

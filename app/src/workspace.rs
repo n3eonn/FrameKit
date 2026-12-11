@@ -830,10 +830,22 @@ impl Editor {
                 .child(icon("triangle-alert", 14., color))
                 .child(div().flex_1().text_color(p.text).child(text))
         };
+        // CPU power comes from the Windows energy meter without elevation where it exists, and
+        // some laptops report CPU temperature through their firmware.
+        let (cpu_power_live, cpu_temp_live) = {
+            let tel = self.shared.telemetry.read();
+            (tel.values.contains_key("cpu.power"), tel.values.contains_key("cpu.temp"))
+        };
+        let cpu_missing = match (cpu_temp_live, cpu_power_live) {
+            (true, true) => "",
+            (false, true) => " and CPU temperature",
+            (true, false) => " and CPU power",
+            (false, false) => " and CPU temperature/power",
+        };
         if !cs.elevated {
             return Some(
                 bar(
-                    "FrameKit is running without administrator rights, so FPS, frametimes and CPU temperature/power show N/A.".into(),
+                    format!("FrameKit is running without administrator rights, so FPS, frametimes{cpu_missing} show N/A."),
                     p.warn,
                 )
                 .child(button("notice-admin", "Restart as administrator", p, true, cx, |e, _, cx| {
@@ -842,18 +854,18 @@ impl Editor {
             );
         }
         match &cs.pawnio {
-            Some(Err(e)) if e != "Starting" && !e.contains("not supported") && !e.contains("Unsupported") => {
-                Some(bar(format!("CPU temperature and power need a one-time setup ({e})."), p.warn).child(button(
-                    "notice-cpu",
-                    "Set up",
-                    p,
-                    true,
-                    cx,
-                    |e, _, cx| {
+            Some(Err(e)) if e != "Starting" && !e.contains("not supported") && !e.contains("Unsupported") && !cpu_missing.is_empty() => {
+                let what = if cpu_power_live {
+                    "CPU temperature needs"
+                } else {
+                    "CPU temperature and power need"
+                };
+                Some(
+                    bar(format!("{what} a one-time setup ({e})."), p.warn).child(button("notice-cpu", "Set up", p, true, cx, |e, _, cx| {
                         e.modal = Some(Modal::Settings);
                         cx.notify();
-                    },
-                )))
+                    })),
+                )
             }
             _ => None,
         }

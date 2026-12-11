@@ -163,6 +163,53 @@ fn find_in(dir: &std::path::Path, name: &str) -> Option<PathBuf> {
     std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path().join(name)).find(|p| p.is_file())
 }
 
+/// True on Windows on ARM (also when FrameKit itself runs emulated as x64).
+pub fn is_arm64_host() -> bool {
+    use windows::Win32::System::SystemInformation::{IMAGE_FILE_MACHINE, IMAGE_FILE_MACHINE_ARM64};
+    use windows::Win32::System::Threading::{GetCurrentProcess, IsWow64Process2};
+    let (mut process, mut native) = (IMAGE_FILE_MACHINE::default(), IMAGE_FILE_MACHINE::default());
+    unsafe { IsWow64Process2(GetCurrentProcess(), &mut process, Some(&mut native)) }.is_ok() && native == IMAGE_FILE_MACHINE_ARM64
+}
+
+fn reg_dword(key: &str, value: &str) -> Option<u32> {
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD};
+    let (k, v) = (HSTRING::from(key), HSTRING::from(value));
+    let mut d = 0u32;
+    let mut size = 4u32;
+    unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            &k,
+            &v,
+            RRF_RT_REG_DWORD,
+            None,
+            Some(&mut d as *mut u32 as *mut _),
+            Some(&mut size),
+        )
+    }
+    .is_ok()
+    .then_some(d)
+}
+
+/// Whether Memory integrity (HVCI, Windows Security → Core isolation) is on.
+pub fn memory_integrity_on() -> bool {
+    reg_dword(
+        r"SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity",
+        "Enabled",
+    ) == Some(1)
+}
+
+/// Explains why an installed PawnIO driver is not running.
+pub fn not_running_reason() -> String {
+    let mut s = "PawnIO is installed but its driver is not running. Restart Windows once after installing it.".to_string();
+    if memory_integrity_on() {
+        s.push_str(
+            " Memory integrity (Windows Security → Device security → Core isolation) is on; if the driver still does not start, Windows is blocking it there.",
+        );
+    }
+    s
+}
+
 pub fn driver_installed() -> bool {
     use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
     let key = HSTRING::from(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO");
@@ -309,6 +356,12 @@ pub struct CpuSensors {
 impl CpuSensors {
     /// Opens PawnIO with the right module for this CPU.
     pub fn new(cpu_name: &str) -> Result<Self, String> {
+        if is_arm64_host() {
+            return Err(
+                "Windows on ARM: the PawnIO driver only exists for x64 PCs. CPU power comes from the Windows energy meter; for CPU temperature use HWiNFO"
+                    .into(),
+            );
+        }
         if !driver_installed() {
             return Err("PawnIO driver is not installed".into());
         }
@@ -320,7 +373,7 @@ impl CpuSensors {
             Vendor::Other => return Err("Unsupported CPU vendor".into()),
         };
         let blob = find_module(module).ok_or_else(|| format!("PawnIO module {module} is missing"))?;
-        let io = PawnIo::open(&blob)?;
+        let io = PawnIo::open(&blob).map_err(|e| if e == "PawnIO driver is not installed" { not_running_reason() } else { e })?;
         let mut s = Self {
             io,
             vendor,
@@ -624,5 +677,7 @@ mod tests {
     #[test]
     fn detects_this_cpu() {
         assert_ne!(cpu_vendor(), Vendor::Other);
+        assert!(!is_arm64_host());
+        println!("memory integrity: {}", memory_integrity_on());
     }
 }

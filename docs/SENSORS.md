@@ -24,6 +24,11 @@ the reason it is unavailable.
 | Network | `GetIfTable2` | Sum over connected *hardware* interfaces (no loopback/virtual duplicates). |
 | FPS / frametimes | ETW: `Microsoft-Windows-DXGI` Present_Start (42) and PresentMultiplaneOverlay_Start (55), `Microsoft-Windows-D3D9` Present_Start (1), `Microsoft-Windows-DxgKrnl` Present_Info (184) | Same providers and event ids as PresentMon. Needs elevation. |
 | CPU temperature (Tctl/Tdie, per-CCD on AMD Zen; package on Intel) and package power | **PawnIO** (built in): AMD SMN `0x59800` and CCD registers, RAPL `MSR_PKG_ENERGY_STAT`; Intel `IA32_PACKAGE_THERM_STATUS` with TjMax, RAPL `MSR_PKG_ENERGY_STATUS` | Needs the PawnIO driver, its signed modules and an elevated FrameKit (see PERMISSIONS.md). Formulas follow LibreHardwareMonitor and Linux k10temp. |
+| CPU package and per-core power (no driver, no admin) | Windows energy meter: PDH `Energy Meter(*)\Power` (the Energy Metering Interface; channels `rapl_package0_pkg`, `…_core<N>_core`, `…_pp0/pp1/dram`) | Windows 11 fills it from RAPL on Intel and AMD through the inbox processor power driver; Windows 10 only on machines with metering hardware. Used for `cpu.power` when PawnIO and the external providers have none. |
+| AMD GPU temperature, hotspot, memory temperature, clocks, power in watts, fan | **AMD ADL** (`atiadlxx.dll`, every AMD driver): `ADL2_New_QueryPMLogData_Get` | Read-only, no admin, loaded from System32 at run time. Board power on RDNA3+, ASIC power before; on APUs the "ASIC" power is the whole chip (CPU included) and is not shown as GPU power. Overrides the kernel perf data. |
+| GPU power state (`gpu<N>.state`: on/off) | `DEVPKEY_Device_PowerData` (PnP cache), adapter type from `KMTQAITYPE_ADAPTERTYPE` | Hybrid-laptop dGPUs (HybridDiscrete / RuntimePowerManagement) are never queried through NVML or the kernel perf data while powered off, so FrameKit does not wake them; NVML is loaded once the NVIDIA GPU is first on. |
+| Laptop CPU/GPU temperature and fans (`fan.cpu.rpm`, `fan.gpu.rpm`) | The manufacturer's firmware: MSI `MSI_ACPI` (Get_Temperature, Get_Fan), Lenovo `LENOVO_OTHER_METHOD` / `LENOVO_FAN_METHOD` / GameZone, ASUS ATK `DSTS` (`\\.\ATKACPI`), Acer `GetGamingSysInfo`, Alienware/Dell G `Thermal_Information`, HP BIOS WMI and `HPBIOS_BIOSNumericSensor` | Getters only, allow-listed per vendor; probed only when the SMBIOS manufacturer matches and the machine has a battery; every 2 s at most. WMI-based vendors usually need an elevated FrameKit. MSI's interface is registered by MSI Center (installed once). Fills `cpu.temp` when PawnIO and the external providers have none. |
+| Battery charge, discharge power, time left, state; Windows power mode | `GetSystemPowerStatus`, `CallNtPowerInformation(SystemBatteryState)`, `PowerRegisterForEffectivePowerModeNotifications` (resolved at run time) | `battery.pct`, `battery.drain`, `battery.rate`, `battery.time`, `battery.left`, `battery.state`, `power.mode`. Desktops publish no battery values. |
 | GPU hotspot, AMD/Intel GPU power in watts, fans, voltages (and anything the driver does not report) | HWiNFO shared memory (`Global\HWiNFO_SENS_SM2`) or LibreHardwareMonitor WMI (`root\LibreHardwareMonitor`) | Optional external providers. Read-only. |
 | FrameKit overhead | `GetProcessTimes`, `GetProcessMemoryInfo` | `framekit.cpu`, `framekit.cpu.core`, `framekit.mem`. |
 
@@ -51,17 +56,17 @@ are ignored.
 
 | Reading | Status without a provider | Why |
 | --- | --- | --- |
-| CPU temperature | N/A until PawnIO is set up and FrameKit runs elevated | Windows has no supported API. ACPI thermal zones are not CPU temperatures, so they are deliberately not used. Intel per-core temperatures are not read (package only). |
-| CPU package power | N/A until PawnIO is set up and FrameKit runs elevated | No supported Windows API. The first value appears after two samples (energy counter delta). |
-| GPU hotspot temperature | N/A, *needs provider* (all vendors) | Not exposed by NVML on GeForce or by WDDM. |
-| AMD / Intel GPU power in watts, fan % | N/A, *needs provider* | The kernel perf data gives power only as a share of the board limit (`gpu.power.pct`). Temperature, clocks and fan RPM come from it when the driver reports them. |
+| CPU temperature | N/A until PawnIO is set up and FrameKit runs elevated (supported gaming laptops: from the firmware) | Windows has no supported API. ACPI thermal zones are not CPU temperatures, so they are deliberately not used. Intel per-core temperatures are not read (package only). Windows on ARM cannot load PawnIO. |
+| CPU package power | Windows 11: from the energy meter, no setup. Otherwise N/A until PawnIO is set up and FrameKit runs elevated | The energy meter is missing on Windows 10 (except metering hardware) and in virtual machines. |
+| GPU hotspot temperature | AMD: from ADL where the GPU reports it. NVIDIA / Intel: N/A, *needs provider* | Not exposed by NVML on GeForce or by WDDM. |
+| Intel GPU power in watts, AMD APU GPU power, fan % | N/A, *needs provider* | The kernel perf data gives power only as a share of the board limit (`gpu.power.pct`). Temperature, clocks and fan RPM come from it when the driver reports them. |
 | FPS, frametimes, lows, pacing | N/A, *needs admin* | ETW real-time sessions need elevation or *Performance Log Users*. |
 | Per-process GPU usage of the game | not offered | |
 
-**AMD ADLX / Intel IGCL**: not integrated. Since 0.2.0 the vendor-neutral kernel perf data covers temperature,
-clocks and power share on any WDDM 2.4+ GPU (validated on an RTX 5070 Ti against NVML and on an AMD Radeon
-iGPU). Readings it lacks (watts, hotspot, voltages) still come from HWiNFO or LibreHardwareMonitor, which
-override the kernel values when they provide the same reading.
+**AMD ADL** is integrated since 0.2.1 (validated on an AMD Radeon iGPU here; discrete Radeon watts and hotspot
+follow the same PM log). **Intel IGCL** and **NvAPI** hotspot are not integrated: the vendor-neutral kernel perf
+data covers temperature, clocks and power share on any WDDM 2.4+ GPU, and readings it lacks still come from
+HWiNFO or LibreHardwareMonitor, which override built-in values when they provide the same reading.
 
 ## Benchmark recordings
 

@@ -432,18 +432,11 @@ fn sample(shared: &Shared, s: &mut State, t: f64, cfg: &crate::CollectorConfig) 
                 return;
             }
             let id = format!("{p}.{metric}");
-            match pick_for_device(&s.readings, kind, &a.name, labels) {
-                Some(r) => {
-                    s.work.set(&id, r.value, unit);
-                    provided.push((id, r.source));
-                }
-                // Without a provider reading, keep what `GpuCollector::sample` set this tick
-                // (NVML or kernel perf data). Only the hotspot has no other source.
-                None => {
-                    if metric == "hotspot" {
-                        s.work.remove(&id);
-                    }
-                }
+            // Without a provider reading, keep what `GpuCollector::sample` set this tick
+            // (NVML, kernel perf data or AMD ADL), which also clears what it lacks.
+            if let Some(r) = pick_for_device(&s.readings, kind, &a.name, labels) {
+                s.work.set(&id, r.value, unit);
+                provided.push((id, r.source));
             }
         };
         fill(

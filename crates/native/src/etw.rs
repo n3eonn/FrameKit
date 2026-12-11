@@ -220,6 +220,12 @@ impl FrameCapture {
         if err == ERROR_ACCESS_DENIED || (err == ERROR_ALREADY_EXISTS && !crate::util::is_elevated()) {
             return Err(EtwState::NeedsElevation);
         }
+        if err.0 == 1450 {
+            // ERROR_NO_SYSTEM_RESOURCES: every ETW session slot (64 by default) is taken.
+            return Err(EtwState::Failed(
+                "Windows has no free event-tracing sessions (all 64 are in use by other tools, e.g. capture or monitoring software). Close some of them, or restart Windows.".into(),
+            ));
+        }
         if err != ERROR_SUCCESS {
             return Err(EtwState::Failed(format!("StartTrace failed ({})", err.0)));
         }

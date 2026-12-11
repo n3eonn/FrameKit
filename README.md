@@ -12,9 +12,11 @@
 
 - **Editor**: a Figma-style canvas built with [GPUI](https://gpui.rs) and gpui-component (via `gpui-kit`).
 - **Overlay**: a separate click-through window drawn with Direct2D on a DirectComposition swap chain.
-- **Data**: real measurements only — NVML, DXGI, the WDDM kernel GPU perf data (temperature and clocks on
-  NVIDIA, AMD and Intel), Windows performance counters (PDH), ETW present events
-  (the same events PresentMon uses), and optional HWiNFO / LibreHardwareMonitor sensors. Anything that
+- **Data**: real measurements only — NVML, AMD ADL, DXGI, the WDDM kernel GPU perf data (temperature and clocks
+  on NVIDIA, AMD and Intel), the Windows energy meter (CPU power without a driver on Windows 11), laptop
+  firmware sensors (MSI, Lenovo, ASUS, Acer, Dell/Alienware, HP), battery and power mode, Windows performance
+  counters (PDH), ETW present events (the same events PresentMon uses), and optional HWiNFO /
+  LibreHardwareMonitor sensors. Hybrid-laptop dGPUs are not woken. See [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md#laptops). Anything that
   cannot be measured shows **N/A**.
 
 No Electron, webviews or C#, and nothing is injected into game processes.

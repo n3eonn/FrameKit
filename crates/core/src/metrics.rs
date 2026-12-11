@@ -394,6 +394,7 @@ pub const CATALOG: &[CatalogEntry] = &[
     m("gpu.util", "GPU utilization", Category::Gpu, Unit::Percent),
     m("gpu.temp", "GPU temperature", Category::Gpu, Unit::Celsius),
     m("gpu.hotspot", "GPU hotspot temperature", Category::Gpu, Unit::Celsius),
+    m("gpu.memtemp", "GPU memory temperature", Category::Gpu, Unit::Celsius),
     m("gpu.clock", "GPU core clock", Category::Gpu, Unit::MHz),
     m("gpu.memclock", "GPU memory clock", Category::Gpu, Unit::MHz),
     m("gpu.vram.used", "VRAM used", Category::Gpu, Unit::Bytes),

@@ -9,6 +9,7 @@
 //!
 //! The GPUI editor talks to them only through [`Shared`].
 
+pub mod adl;
 pub mod collector;
 pub mod diag;
 pub mod dwrite;

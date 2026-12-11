@@ -37,7 +37,7 @@ net localgroup "Performance Log Users" $env:USERNAME /add
 
 ## CPU temperature and power setup (PawnIO)
 
-Windows has no API for CPU temperature or power. FrameKit reads the CPU's thermal and energy registers
+Windows has no API for CPU temperature or power. (On Windows 11 FrameKit shows CPU package power from the Windows energy meter without any setup, and some gaming laptops report CPU temperature through their firmware; see SENSORS.md.) For CPU temperature on every PC FrameKit reads the CPU's thermal and energy registers
 through [PawnIO](https://pawnio.eu), the signed, open-source driver LibreHardwareMonitor uses. FrameKit
 ships no driver of its own. **Settings → CPU temperature & power** walks through it:
 
@@ -53,3 +53,12 @@ ships no driver of its own. **Settings → CPU temperature & power** walks throu
 
 The modules only allow-list reading the thermal, SMN temperature and RAPL energy registers FrameKit uses.
 FrameKit is the only component that talks to the driver. Uninstall PawnIO from *Apps & features*.
+
+If the driver is installed but does not start, FrameKit says so and mentions Memory integrity (Windows
+Security → Device security → Core isolation) when it is on. On Windows on ARM PawnIO is not available.
+
+## Laptop firmware sensors
+
+On MSI, Lenovo, Acer, Dell/Alienware and HP gaming laptops FrameKit reads temperatures and fan speeds
+through the manufacturer's WMI interface, which usually needs an elevated FrameKit. Only an allow-list of
+read methods is ever called; FrameKit never changes fan, power or lighting settings.
