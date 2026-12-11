@@ -199,7 +199,8 @@ pub struct GpuCollector {
     kmt: Vec<Option<KmtAdapter>>,
     /// AMD ADL (power-management log) and each adapter's ADL index.
     adl: Option<crate::adl::Adl>,
-    adl_index: Vec<Option<i32>>,
+    /// ADL index and whether ADL calls it an integrated ASIC.
+    adl_index: Vec<Option<(i32, Option<bool>)>>,
     /// The last ADL reading per adapter (for the sensor catalog).
     adl_last: Vec<crate::adl::AdlSample>,
     /// NVML not loaded yet because the NVIDIA GPU was powered off (loading it would wake it).
@@ -287,12 +288,12 @@ impl GpuCollector {
         } else {
             None
         };
-        let adl_index: Vec<Option<i32>> = adapters
+        let adl_index: Vec<Option<(i32, Option<bool>)>> = adapters
             .iter()
             .map(|a| {
                 let adl = adl.as_ref()?;
                 (a.vendor == Vendor::Amd).then_some(())?;
-                adl.find(a.pnp.as_deref()?)
+                adl.find(a.pnp.as_deref()?).map(|x| (x.index, x.integrated))
             })
             .collect();
         let n_adapters = adapters.len();
@@ -606,7 +607,16 @@ impl GpuCollector {
             // AMD: the driver's power-management log (edge/hotspot temperature, clocks,
             // watts, fan) overrides the kernel perf data where it reports a value.
             let adl = match (self.adl.as_ref(), self.adl_index[a.index]) {
-                (Some(adl), Some(i)) => adl.pmlog(i).map(|l| crate::adl::decode(&l, a.integrated)).unwrap_or_default(),
+                (Some(adl), Some((i, asic_integrated))) => adl
+                    .pmlog(i)
+                    .map(|l| {
+                        // ADL's ASIC type when the driver reports it; else the hybrid flag or the PM
+                        // log's shape (APU-only handhelds and laptops have no hybrid flag and may
+                        // carve out several GB of "dedicated" memory).
+                        let integrated = asic_integrated.unwrap_or(a.integrated || crate::adl::looks_integrated(&l));
+                        crate::adl::decode(&l, integrated)
+                    })
+                    .unwrap_or_default(),
                 _ => Default::default(),
             };
             self.adl_last[a.index] = adl;

@@ -838,14 +838,18 @@ impl Editor {
         };
         let cpu_missing = match (cpu_temp_live, cpu_power_live) {
             (true, true) => "",
-            (false, true) => " and CPU temperature",
-            (true, false) => " and CPU power",
-            (false, false) => " and CPU temperature/power",
+            (false, true) => "CPU temperature",
+            (true, false) => "CPU power",
+            (false, false) => "CPU temperature/power",
         };
         if !cs.elevated {
             return Some(
                 bar(
-                    format!("FrameKit is running without administrator rights, so FPS, frametimes{cpu_missing} show N/A."),
+                    if cpu_missing.is_empty() {
+                        "FrameKit is running without administrator rights, so FPS and frametimes show N/A.".to_string()
+                    } else {
+                        format!("FrameKit is running without administrator rights, so FPS, frametimes and {cpu_missing} show N/A.")
+                    },
                     p.warn,
                 )
                 .child(button("notice-admin", "Restart as administrator", p, true, cx, |e, _, cx| {

@@ -17,6 +17,9 @@ use windows::Win32::System::Memory::{GetProcessHeap, HeapAlloc, HEAP_ZERO_MEMORY
 const ADL_OK: i32 = 0;
 const ADL_MAX_PATH: usize = 256;
 pub const PMLOG_MAX_SENSORS: usize = 256;
+/// `ADL_ASIC_DISCRETE` (bit 0), `ADL_ASIC_INTEGRATED` (bit 1), `ADL_ASIC_FUSION` (bit 5).
+const ASIC_KNOWN: i32 = 1 | 2 | 1 << 5;
+const ASIC_INTEGRATED_OR_FUSION: i32 = 2 | 1 << 5;
 
 pub mod sensor {
     pub const CLK_GFXCLK: usize = 1;
@@ -30,6 +33,7 @@ pub mod sensor {
     pub const ASIC_POWER: usize = 23;
     pub const TEMPERATURE_HOTSPOT: usize = 27;
     pub const TEMPERATURE_GFX: usize = 28;
+    pub const TEMPERATURE_SOC: usize = 29;
     pub const BOARD_POWER: usize = 73;
 }
 
@@ -70,6 +74,7 @@ type CreateFn = unsafe extern "C" fn(MallocCb, i32, *mut *mut c_void) -> i32;
 type DestroyFn = unsafe extern "C" fn(*mut c_void) -> i32;
 type CountFn = unsafe extern "C" fn(*mut c_void, *mut i32) -> i32;
 type InfoFn = unsafe extern "C" fn(*mut c_void, *mut AdapterInfo, i32) -> i32;
+type AsicFn = unsafe extern "C" fn(*mut c_void, i32, *mut i32, *mut i32) -> i32;
 type PmLogFn = unsafe extern "C" fn(*mut c_void, i32, *mut PmLogOutput) -> i32;
 
 unsafe extern "system" fn adl_malloc(size: i32) -> *mut c_void {
@@ -88,6 +93,8 @@ pub struct AdlAdapter {
     pub name: String,
     /// `PCI\VEN_1002&DEV_…&SUBSYS_…&REV_…\…`, to match the WDDM adapter.
     pub pnp: String,
+    /// ADL reports an integrated / APU ("Fusion") ASIC.
+    pub integrated: Option<bool>,
 }
 
 pub struct Adl {
@@ -116,6 +123,7 @@ impl Adl {
                 std::mem::transmute(GetProcAddress(lib, s!("ADL2_Adapter_NumberOfAdapters_Get")).ok_or("ADL2_Adapter_NumberOfAdapters_Get missing")?);
             let info: InfoFn = std::mem::transmute(GetProcAddress(lib, s!("ADL2_Adapter_AdapterInfo_Get")).ok_or("ADL2_Adapter_AdapterInfo_Get missing")?);
             let pmlog: Option<PmLogFn> = GetProcAddress(lib, s!("ADL2_New_QueryPMLogData_Get")).map(|f| std::mem::transmute(f));
+            let asic: Option<AsicFn> = GetProcAddress(lib, s!("ADL2_Adapter_ASICFamilyType_Get")).map(|f| std::mem::transmute(f));
             let mut ctx = std::ptr::null_mut();
             // 1 = only adapters connected to the system.
             if create(adl_malloc, 1, &mut ctx) != ADL_OK || ctx.is_null() {
@@ -147,10 +155,16 @@ impl Adl {
                         if pnp.is_empty() || !up.contains("VEN_1002") || dup {
                             continue;
                         }
+                        let integrated = asic.and_then(|f| {
+                            let (mut types, mut valid) = (0, 0);
+                            (f(ctx, b.adapter_index, &mut types, &mut valid) == ADL_OK && valid & ASIC_KNOWN != 0)
+                                .then_some(types & ASIC_INTEGRATED_OR_FUSION != 0)
+                        });
                         adl.adapters.push(AdlAdapter {
                             index: b.adapter_index,
                             name: cstr(&b.adapter_name),
                             pnp,
+                            integrated,
                         });
                     }
                 }
@@ -160,9 +174,9 @@ impl Adl {
     }
 
     /// The ADL adapter whose PnP id matches a WDDM adapter's device instance.
-    pub fn find(&self, pnp_instance: &str) -> Option<i32> {
+    pub fn find(&self, pnp_instance: &str) -> Option<&AdlAdapter> {
         let want = pnp_instance.to_ascii_uppercase();
-        self.adapters.iter().find(|a| a.pnp.to_ascii_uppercase() == want).map(|a| a.index)
+        self.adapters.iter().find(|a| a.pnp.to_ascii_uppercase() == want)
     }
 
     /// The PM log: `Some(values)` indexed by sensor id, `None` where unsupported.
@@ -199,6 +213,12 @@ pub struct AdlSample {
     pub fan_rpm: Option<f64>,
     pub fan_pct: Option<f64>,
     pub util: Option<f64>,
+}
+
+/// Whether a PM log looks like an APU's: no board edge sensor, but SoC temperature and power.
+pub fn looks_integrated(log: &[Option<i32>]) -> bool {
+    let has = |i: usize| log.get(i).copied().flatten().is_some();
+    !has(sensor::TEMPERATURE_EDGE) && has(sensor::TEMPERATURE_SOC) && has(sensor::SOC_POWER)
 }
 
 /// Picks and sanity-checks the readings FrameKit shows from a PM log.
@@ -255,6 +275,13 @@ mod tests {
         let mut apu = vec![None; PMLOG_MAX_SENSORS];
         apu[sensor::TEMPERATURE_GFX] = Some(48);
         assert_eq!(decode(&apu, true).temp_c, Some(48.0));
+        // APU-only machine (no hybrid flag, large UMA carve-out): recognized from the log.
+        apu[sensor::TEMPERATURE_SOC] = Some(50);
+        apu[sensor::SOC_POWER] = Some(12);
+        apu[sensor::ASIC_POWER] = Some(30);
+        assert!(looks_integrated(&apu));
+        assert_eq!(decode(&apu, looks_integrated(&apu)).power_w, None);
+        assert!(!looks_integrated(&log), "a discrete card reports its edge temperature");
     }
 
     #[test]
@@ -269,6 +296,13 @@ mod tests {
                 .as_ref()
                 .map(|l| l.iter().enumerate().filter_map(|(i, v)| v.map(|v| (i, v))).collect())
                 .unwrap_or_default();
+            println!(
+                "{} [{}] integrated={:?} looks={:?}",
+                a.name,
+                a.index,
+                a.integrated,
+                log.as_ref().map(|l| looks_integrated(l))
+            );
             println!("{} [{}] {}: {:?}", a.name, a.index, a.pnp, supported);
             if let Some(l) = log {
                 println!("  {:?}", decode(&l, true));

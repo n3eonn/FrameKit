@@ -54,7 +54,7 @@ play fullscreen video: known executables, Gecko browsers (`xul.dll` next to the 
   | HP | Omen, Victus; EliteBook, ZBook, ProBook | fans; CPU temperature on business models | administrator |
 
   These paths follow open-source implementations (Linux drivers, LenovoLegionToolkit, G-Helper, OmenMon).
-  They are covered by unit tests but not yet tested on every model. `cargo run -p framekit-native --example
+  They are verified with unit tests only, not yet on real laptops. `cargo run -p framekit-native --example
   laptop_probe` prints everything FrameKit can read on a machine. Please attach its output to issues.
 - **Battery and power mode:** charge, discharge power, time left and the Windows power mode are
   available as metrics.
