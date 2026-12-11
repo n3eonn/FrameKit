@@ -5,16 +5,19 @@
 //!   clocks, VRAM, power and fan.
 //! * All vendors: the WDDM performance counters `GPU Engine` and `GPU Adapter Memory`
 //!   give utilization (computed like Task Manager) and dedicated VRAM usage.
-//! * Temperatures, clocks and power for AMD/Intel come from an external provider
-//!   (HWiNFO / LibreHardwareMonitor) — see `providers`.
+//! * All vendors with WDDM 2.4+ drivers: temperature, fan RPM, power share and core/memory
+//!   clocks from the kernel adapter perf data (see `kmt`). NVML wins where both exist.
+//! * HWiNFO / LibreHardwareMonitor readings override these (watts, hotspot); see `providers`.
 
 use std::collections::HashMap;
 
 use framekit_core::metrics::{Availability, Category, SensorInfo, Telemetry, Unit};
 use nvml_wrapper::enum_wrappers::device::{Clock, TemperatureSensor};
 use nvml_wrapper::Nvml;
+use windows::Win32::Foundation::LUID;
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE};
 
+use crate::kmt::{KmtAdapter, KmtSample};
 use crate::pdh::{Counter, Query};
 use crate::util::from_wide;
 
@@ -46,6 +49,7 @@ pub struct Adapter {
     pub luid: String,
     pub dedicated: u64,
     pub nvml_index: Option<u32>,
+    pub luid_raw: LUID,
 }
 
 pub fn enumerate_adapters() -> Vec<Adapter> {
@@ -71,6 +75,7 @@ pub fn enumerate_adapters() -> Vec<Adapter> {
             luid,
             dedicated: d.DedicatedVideoMemory as u64,
             nvml_index: None,
+            luid_raw: d.AdapterLuid,
         });
     }
     out
@@ -126,6 +131,10 @@ pub struct GpuCollector {
     dedicated: Option<Counter>,
     scratch: Vec<(String, f64)>,
     per_engine: HashMap<(String, String), f64>,
+    /// Kernel adapter handles, one per adapter (`None` where it could not be opened).
+    kmt: Vec<Option<KmtAdapter>>,
+    /// What the kernel reported at startup, for the sensor browser.
+    kmt_seen: Vec<KmtSample>,
 }
 
 impl GpuCollector {
@@ -156,6 +165,15 @@ impl GpuCollector {
                 }
             }
         }
+        let kmt: Vec<Option<KmtAdapter>> = adapters.iter().map(|a| KmtAdapter::open(a.luid_raw)).collect();
+        for (a, k) in adapters.iter_mut().zip(&kmt) {
+            if a.dedicated == 0 {
+                if let Some(b) = k.as_ref().and_then(KmtAdapter::dedicated_bytes) {
+                    a.dedicated = b;
+                }
+            }
+        }
+        let kmt_seen = kmt.iter().map(|k| k.as_ref().map(KmtAdapter::sample).unwrap_or_default()).collect();
         let mut query = Query::new();
         let (engine, dedicated) = match query.as_mut() {
             Some(q) => (
@@ -176,6 +194,8 @@ impl GpuCollector {
             dedicated,
             scratch: Vec::new(),
             per_engine: HashMap::new(),
+            kmt,
+            kmt_seen,
         }
     }
 
@@ -184,6 +204,11 @@ impl GpuCollector {
     /// because it drives the display, so adapter 0 is usually the wrong choice.
     pub fn preferred(&self) -> usize {
         preferred_adapter(&self.adapters)
+    }
+
+    /// Kernel (D3DKMT) perf data of adapter `index`; empty when unavailable.
+    pub fn kmt_sample(&self, index: usize) -> KmtSample {
+        self.kmt.get(index).and_then(|k| k.as_ref()).map(KmtAdapter::sample).unwrap_or_default()
     }
 
     pub fn nvml_error(&self) -> Option<&str> {
@@ -195,16 +220,25 @@ impl GpuCollector {
             let p = format!("gpu{}", a.index);
             let dev = a.name.clone();
             let nv = a.nvml_index.is_some();
-            let nv_or = |id: &str, label: &str, unit: Unit, other: Availability| {
-                let s = SensorInfo::new(format!("{p}.{id}"), label, Category::Gpu, if nv { "NVML" } else { "—" }, unit).device(dev.clone());
-                if nv {
+            let seen = self.kmt_seen.get(a.index).copied().unwrap_or_default();
+            // `kmt`: whether the kernel perf data reported this reading for the adapter.
+            let nv_or = |id: &str, label: &str, unit: Unit, other: Availability, kmt: bool| {
+                let source = if nv {
+                    "NVML"
+                } else if kmt {
+                    "D3DKMT (WDDM)"
+                } else {
+                    "—"
+                };
+                let s = SensorInfo::new(format!("{p}.{id}"), label, Category::Gpu, source, unit).device(dev.clone());
+                if nv || kmt {
                     s
                 } else {
                     s.availability(other)
                 }
             };
             let provider = || {
-                Availability::NeedsProvider("Not exposed by Windows for this vendor. Run HWiNFO (shared memory enabled) or LibreHardwareMonitor and pick the sensor in the sensor browser.".into())
+                Availability::NeedsProvider("This GPU's driver does not report it to Windows. Run HWiNFO (shared memory enabled) or LibreHardwareMonitor and pick the sensor in the sensor browser.".into())
             };
             out.push(
                 SensorInfo::new(format!("{p}.name"), "GPU model", Category::Gpu, "DXGI", Unit::None)
@@ -226,7 +260,7 @@ impl GpuCollector {
                     Availability::Unsupported("GPU Engine performance counters unavailable".into())
                 }),
             );
-            out.push(nv_or("temp", "Temperature", Unit::Celsius, provider()));
+            out.push(nv_or("temp", "Temperature", Unit::Celsius, provider(), seen.temp_c.is_some()));
             out.push(
                 SensorInfo::new(format!("{p}.hotspot"), "Hotspot temperature", Category::Gpu, "—", Unit::Celsius)
                     .device(dev.clone())
@@ -234,8 +268,8 @@ impl GpuCollector {
                         "NVML/WDDM do not expose hotspot temperature. Available through HWiNFO or LibreHardwareMonitor.".into(),
                     )),
             );
-            out.push(nv_or("clock", "Core clock", Unit::MHz, provider()));
-            out.push(nv_or("memclock", "Memory clock", Unit::MHz, provider()));
+            out.push(nv_or("clock", "Core clock", Unit::MHz, provider(), seen.core_clock_mhz.is_some()));
+            out.push(nv_or("memclock", "Memory clock", Unit::MHz, provider(), seen.mem_clock_mhz.is_some()));
             out.push(
                 SensorInfo::new(
                     format!("{p}.vram.used"),
@@ -257,9 +291,10 @@ impl GpuCollector {
                 .device(dev.clone()),
             );
             out.push(SensorInfo::new(format!("{p}.vram.pct"), "VRAM usage", Category::Gpu, "derived", Unit::Percent).device(dev.clone()));
-            out.push(nv_or("power", "Power", Unit::Watts, provider()));
-            out.push(nv_or("fan", "Fan speed", Unit::Percent, provider()));
-            out.push(nv_or("fan.rpm", "Fan RPM", Unit::Rpm, provider()));
+            out.push(nv_or("power", "Power", Unit::Watts, provider(), false));
+            out.push(nv_or("power.pct", "Power (% of limit)", Unit::Percent, provider(), seen.power_pct.is_some()));
+            out.push(nv_or("fan", "Fan speed", Unit::Percent, provider(), false));
+            out.push(nv_or("fan.rpm", "Fan RPM", Unit::Rpm, provider(), seen.fan_rpm.is_some()));
         }
         if self.adapters.iter().any(|a| a.vendor == Vendor::Nvidia && a.nvml_index.is_none()) {
             if let Some(e) = &self.nvml_error {
@@ -316,7 +351,11 @@ impl GpuCollector {
                     set(tel, "temp", d.temperature(TemperatureSensor::Gpu).ok().map(|v| v as f64), Unit::Celsius);
                     set(tel, "clock", d.clock_info(Clock::Graphics).ok().map(|v| v as f64), Unit::MHz);
                     set(tel, "memclock", d.clock_info(Clock::Memory).ok().map(|v| v as f64), Unit::MHz);
-                    set(tel, "power", d.power_usage().ok().map(|mw| mw as f64 / 1000.0), Unit::Watts);
+                    let power_mw = d.power_usage().ok();
+                    set(tel, "power", power_mw.map(|mw| mw as f64 / 1000.0), Unit::Watts);
+                    let limit_mw = d.enforced_power_limit().ok().filter(|l| *l > 0);
+                    let pct = power_mw.zip(limit_mw).map(|(p, l)| p as f64 / l as f64 * 100.0);
+                    set(tel, "power.pct", pct, Unit::Percent);
                     set(tel, "fan", d.fan_speed(0).ok().map(|v| v as f64), Unit::Percent);
                     set(tel, "fan.rpm", d.fan_speed_rpm(0).ok().map(|v| v as f64), Unit::Rpm);
                     if let Ok(m) = d.memory_info() {
@@ -329,6 +368,16 @@ impl GpuCollector {
                 Some(v) => tel.set(&format!("{p}.{id}"), v, u),
                 None => tel.remove(&format!("{p}.{id}")),
             };
+            if a.nvml_index.is_none() {
+                // Kernel perf data for everything NVML does not cover. Provider readings
+                // (HWiNFO/LHM) are applied after this in the collector and take precedence.
+                let k = self.kmt_sample(a.index);
+                set(tel, "temp", k.temp_c, Unit::Celsius);
+                set(tel, "clock", k.core_clock_mhz, Unit::MHz);
+                set(tel, "memclock", k.mem_clock_mhz, Unit::MHz);
+                set(tel, "power.pct", k.power_pct, Unit::Percent);
+                set(tel, "fan.rpm", k.fan_rpm, Unit::Rpm);
+            }
             set(tel, "util", util, Unit::Percent);
             set(tel, "vram.used", vram_used, Unit::Bytes);
             set(tel, "vram.total", vram_total, Unit::Bytes);
@@ -359,6 +408,7 @@ mod tests {
             luid: String::new(),
             dedicated: dedicated_mb << 20,
             nvml_index: nvml,
+            luid_raw: LUID::default(),
         }
     }
 

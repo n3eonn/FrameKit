@@ -399,6 +399,7 @@ pub const CATALOG: &[CatalogEntry] = &[
     m("gpu.vram.total", "VRAM capacity", Category::Gpu, Unit::Bytes),
     m("gpu.vram.pct", "VRAM usage", Category::Gpu, Unit::Percent),
     m("gpu.power", "GPU power", Category::Gpu, Unit::Watts),
+    m("gpu.power.pct", "GPU power (% of limit)", Category::Gpu, Unit::Percent),
     m("gpu.fan", "GPU fan speed", Category::Gpu, Unit::Percent),
     m("gpu.fan.rpm", "GPU fan RPM", Category::Gpu, Unit::Rpm),
     t("cpu.name", "CPU model", Category::Cpu),

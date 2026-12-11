@@ -13,6 +13,7 @@ mod modals;
 mod paint;
 mod popovers;
 mod props;
+mod recording;
 mod selftest;
 mod theme;
 mod ui;

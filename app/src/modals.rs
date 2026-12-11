@@ -5,7 +5,7 @@ use framekit_core::profile::{Hotkey, VisibilityMode};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use crate::editor::{ColorField, Editor, Modal, PopKind, Popover};
+use crate::editor::{ColorField, Editor, HotkeySlot, Modal, PopKind, Popover};
 use crate::theme::{hsla, Pal, MONO};
 use crate::ui::*;
 
@@ -43,7 +43,19 @@ pub fn record_hotkey(e: &mut Editor, k: &Keystroke, cx: &mut Context<Editor>) {
         e.notify_error("Use a modifier (Ctrl/Alt/Shift) with letter and number keys.");
         return;
     }
-    e.settings.toggle_hotkey = Hotkey { modifiers: mods, vk };
+    let hk = Hotkey { modifiers: mods, vk };
+    let other = match e.hotkey_slot {
+        HotkeySlot::Toggle => e.settings.record_hotkey,
+        HotkeySlot::Record => e.settings.toggle_hotkey,
+    };
+    if hk == other {
+        e.notify_error(format!("{} is already the other FrameKit hotkey.", hk.label()));
+        return;
+    }
+    match e.hotkey_slot {
+        HotkeySlot::Toggle => e.settings.toggle_hotkey = hk,
+        HotkeySlot::Record => e.settings.record_hotkey = hk,
+    }
     e.recording_hotkey = false;
     e.settings_changed(cx);
 }
@@ -334,6 +346,7 @@ impl Editor {
             Modal::Sensors => ("Sensor browser", self.sensors_body(p, window, cx), 900.),
             Modal::Update => ("Update available", self.update_body(p, cx), 480.),
             Modal::Diagnostics => ("Hardware report", self.diagnostics_body(p, cx), 620.),
+            Modal::Recording => ("Recording finished", self.recording_body(p, cx), 520.),
         };
         Some(
             div()
@@ -476,16 +489,17 @@ impl Editor {
                     row("Hotkey", p)
                         .child(button(
                             "hotkey",
-                            if self.recording_hotkey {
+                            if self.recording_hotkey && self.hotkey_slot == HotkeySlot::Toggle {
                                 "Press a key combination…".to_string()
                             } else {
                                 s.toggle_hotkey.label()
                             },
                             p,
-                            self.recording_hotkey,
+                            self.recording_hotkey && self.hotkey_slot == HotkeySlot::Toggle,
                             cx,
                             |e, w, cx| {
                                 e.recording_hotkey = true;
+                                e.hotkey_slot = HotkeySlot::Toggle;
                                 w.focus(&e.focus, cx);
                                 cx.notify();
                             },
@@ -493,6 +507,30 @@ impl Editor {
                         .child(div().text_size(px(10.)).text_color(p.dim).child("Show/hide in game")),
                 )
                 .when_some(st.hotkey_error.clone(), |d, err| {
+                    d.child(div().text_size(px(11.)).text_color(p.warn).child(err))
+                })
+                .child(
+                    row("Record", p)
+                        .child(button(
+                            "rec-hotkey",
+                            if self.recording_hotkey && self.hotkey_slot == HotkeySlot::Record {
+                                "Press a key combination…".to_string()
+                            } else {
+                                s.record_hotkey.label()
+                            },
+                            p,
+                            self.recording_hotkey && self.hotkey_slot == HotkeySlot::Record,
+                            cx,
+                            |e, w, cx| {
+                                e.recording_hotkey = true;
+                                e.hotkey_slot = HotkeySlot::Record;
+                                w.focus(&e.focus, cx);
+                                cx.notify();
+                            },
+                        ))
+                        .child(div().text_size(px(10.)).text_color(p.dim).child("Start/stop a benchmark recording (CSV)")),
+                )
+                .when_some(st.record_hotkey_error.clone(), |d, err| {
                     d.child(div().text_size(px(11.)).text_color(p.warn).child(err))
                 })
                 .child(
@@ -574,7 +612,7 @@ impl Editor {
                     e.settings.enable_lhm = on;
                     e.settings_changed(cx);
                 })).child(pill(lhm_t, lhm_c)))
-                .child(div().text_size(px(10.)).text_color(p.dim).child("HWiNFO (Settings → Shared Memory Support) and LibreHardwareMonitor are optional extra sources, e.g. for GPU hotspot or AMD/Intel GPU temperatures.")),
+                .child(div().text_size(px(10.)).text_color(p.dim).child("HWiNFO (Settings → Shared Memory Support) and LibreHardwareMonitor are optional extra sources, e.g. for GPU hotspot, GPU power in watts on AMD/Intel, fans and voltages. GPU temperature and clocks work without them on WDDM 2.4+ drivers.")),
         );
 
         // Built-in CPU temperature / power (PawnIO)

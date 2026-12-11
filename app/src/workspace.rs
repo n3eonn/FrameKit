@@ -230,6 +230,7 @@ impl Editor {
                         .child(err),
                 )
             })
+            .child(self.record_button(p, cx))
             .child(icon_btn(
                 "sensors",
                 "radar",
@@ -585,9 +586,14 @@ impl Editor {
             })
             .child(div().flex_1())
             .child(div().font_family(MONO).child(format!(
-                "overlay {:.2} ms · {:.0} fps   app {}   {}",
-                st.render_ms_avg,
-                st.render_fps,
+                "overlay {}   app {}   {}",
+                if st.visible {
+                    format!("{:.2} ms · {:.0} fps", st.render_ms_avg, st.render_fps)
+                } else if self.settings.overlay_enabled {
+                    "waiting".to_string()
+                } else {
+                    "off".to_string()
+                },
                 cpu.map(|c| format!("{c:.1}% CPU")).unwrap_or_else(|| "—".into()),
                 mem.map(|m| format!("{:.0} MB", m / 1048576.0)).unwrap_or_else(|| "—".into())
             )))

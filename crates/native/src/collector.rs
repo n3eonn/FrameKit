@@ -140,10 +140,11 @@ fn run(shared: Arc<Shared>) {
             .iter()
             .map(|a| {
                 format!(
-                    "{:?}, {} MB dedicated, NVML {}",
+                    "{:?}, {} MB dedicated, NVML {}, WDDM perf data: {}",
                     a.vendor,
                     a.dedicated / (1024 * 1024),
-                    a.nvml_index.map_or("no".to_string(), |i| format!("#{i}"))
+                    a.nvml_index.map_or("no".to_string(), |i| format!("#{i}")),
+                    s.gpu.kmt_sample(a.index).fields()
                 )
             })
             .collect();
@@ -259,6 +260,13 @@ fn frames_tick(shared: &Shared, s: &mut State, t: f64) {
         }
     }
     let st = s.analyzer.stats(t);
+    if !frametimes.is_empty() {
+        if let Some(rec) = shared.recording.lock().as_mut() {
+            for &(pt, ft) in &frametimes {
+                rec.frame(pt, ft);
+            }
+        }
+    }
     let mut tel = shared.telemetry.write();
     // Only signal a change (which makes the overlay redraw) when something did change.
     let before = tel.values.get("fps").copied();
@@ -406,8 +414,10 @@ fn sample(shared: &Shared, s: &mut State, t: f64, cfg: &crate::CollectorConfig) 
                     s.work.set(&id, r.value, unit);
                     provided.push((id, r.source));
                 }
+                // Without a provider reading, keep what `GpuCollector::sample` set this tick
+                // (NVML or kernel perf data). Only the hotspot has no other source.
                 None => {
-                    if !nv {
+                    if metric == "hotspot" {
                         s.work.remove(&id);
                     }
                 }
@@ -559,6 +569,9 @@ fn sample(shared: &Shared, s: &mut State, t: f64, cfg: &crate::CollectorConfig) 
     tel.now = t;
     tel.simulated = false;
     tel.record_history();
+    if let Some(rec) = shared.recording.lock().as_mut() {
+        rec.sample(t, &*tel);
+    }
     tel.seq += 1;
     drop(tel);
 }

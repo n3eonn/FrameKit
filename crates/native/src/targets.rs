@@ -136,10 +136,24 @@ const NOT_GAMES: &[&str] = &[
     "devenv.exe",
     "code.exe",
     "chrome.exe",
+    "chromium.exe",
     "msedge.exe",
     "firefox.exe",
+    "zen.exe",
     "brave.exe",
     "opera.exe",
+    "vivaldi.exe",
+    "arc.exe",
+    "thorium.exe",
+    "vlc.exe",
+    "mpc-hc64.exe",
+    "mpv.exe",
+    "potplayermini64.exe",
+    "slack.exe",
+    "ms-teams.exe",
+    "zoom.exe",
+    "telegram.exe",
+    "streamlabs obs.exe",
     "discord.exe",
     "spotify.exe",
     "claude.exe",
@@ -151,14 +165,41 @@ const NOT_GAMES: &[&str] = &[
     "minecraftlauncher.exe",
 ];
 
+/// Browser and desktop-app runtimes, recognized by files next to the executable: Gecko
+/// browsers (Firefox, Zen, LibreWolf, Floorp, Waterfox…) ship `xul.dll` / `omni.ja`;
+/// Electron and CEF apps (Discord, Slack, Teams, launchers…) ship `resources.pak` with
+/// `chrome_100_percent.pak`. They present frames and often fill the screen (video), so
+/// size and presenting alone would call them games.
+fn is_app_runtime(exe_path: &str) -> bool {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
+    let Some(dir) = std::path::Path::new(exe_path).parent().filter(|d| !d.as_os_str().is_empty()) else {
+        return false;
+    };
+    let key = dir.to_string_lossy().to_lowercase();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(v) = cache.lock().ok().and_then(|c| c.get(&key).copied()) {
+        return v;
+    }
+    let has = |f: &str| dir.join(f).is_file();
+    let v = has("xul.dll") || has("omni.ja") || (has("resources.pak") && has("chrome_100_percent.pak"));
+    if let Ok(mut c) = cache.lock() {
+        c.insert(key, v);
+    }
+    v
+}
+
 pub fn is_likely_game(exe_path: &str, fullscreen: bool, presenting: bool) -> bool {
     let p = exe_path.to_lowercase();
     let name = p.rsplit('\\').next().unwrap_or(&p);
     if NOT_GAMES.contains(&name) || p.contains("\\windows\\") {
         return false;
     }
-    let in_game_dir = GAME_DIRS.iter().any(|d| p.contains(d));
-    in_game_dir || (fullscreen && presenting)
+    if GAME_DIRS.iter().any(|d| p.contains(d)) {
+        return true; // also Electron/CEF-based games from a store library
+    }
+    fullscreen && presenting && !is_app_runtime(exe_path)
 }
 
 pub fn list_monitors() -> Vec<MonitorInfo> {
@@ -295,8 +336,11 @@ fn describe(h: HWND, own: u32, monitors: &[MonitorInfo], presenting: &[u32]) -> 
         .is_some_and(|m| (client.w as i64 * client.h as i64) * 4 >= (m.rect.w as i64 * m.rect.h as i64) * 3);
     // An empty presenting list means ETW is unavailable (no admin): then size alone is the hint.
     let is_presenting = presenting.is_empty() || presenting.contains(&pid);
-    let likely_game = is_likely_game(&exe_path, fullscreen || large, is_presenting)
-        || title.to_lowercase().contains("minecraft") && !exe_name.eq_ignore_ascii_case("chrome.exe");
+    // Minecraft (javaw.exe) runs from the Java folder, not a game library; a browser tab
+    // about Minecraft is not the game.
+    let exe_lower = exe_name.to_lowercase();
+    let minecraft = title.to_lowercase().contains("minecraft") && (exe_lower.starts_with("java") || exe_lower.starts_with("minecraft.windows"));
+    let likely_game = is_likely_game(&exe_path, fullscreen || large, is_presenting) || minecraft;
     Some(WindowInfo {
         hwnd: h.0 as isize,
         pid,
@@ -463,6 +507,25 @@ mod tests {
         assert!(is_likely_game("C:\\Tools\\demo.exe", true, true));
         assert!(!is_likely_game("C:\\Tools\\demo.exe", true, false));
         assert!(!is_likely_game("C:\\Program Files (x86)\\Steam\\steam.exe", false, false));
+        assert!(!is_likely_game("C:\\Program Files\\Zen Browser\\zen.exe", true, true));
+        // An unknown Gecko browser and an Electron app are recognized by their files.
+        let dir = std::env::temp_dir().join(format!("framekit-heur-{}", std::process::id()));
+        for (sub, files) in [
+            ("gecko", vec!["xul.dll"]),
+            ("electron", vec!["resources.pak", "chrome_100_percent.pak"]),
+            ("game", vec!["UnityPlayer.dll"]),
+        ] {
+            let d = dir.join(sub);
+            std::fs::create_dir_all(&d).unwrap();
+            for f in files {
+                std::fs::write(d.join(f), b"").unwrap();
+            }
+        }
+        let exe = |sub: &str| dir.join(sub).join("app.exe").to_string_lossy().into_owned();
+        assert!(!is_likely_game(&exe("gecko"), true, true));
+        assert!(!is_likely_game(&exe("electron"), true, true));
+        assert!(is_likely_game(&exe("game"), true, true));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

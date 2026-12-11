@@ -3,10 +3,10 @@
 | Feature | Requirement |
 | --- | --- |
 | Overlay, window tracking, hotkey, editor | Standard user |
-| GPU (NVML, DXGI, WDDM counters), CPU utilization/clock, RAM, disk, network | Standard user |
+| GPU (NVML, DXGI, WDDM counters, D3DKMT perf data), CPU utilization/clock, RAM, disk, network | Standard user |
 | FPS, frametimes, 1%/0.1% lows, frame pacing (ETW real-time session) | Administrator, **or** membership in the local *Performance Log Users* group |
 | CPU temperature and package power (built in, via PawnIO) | Administrator, plus the PawnIO driver and its two signed modules (one-time setup) |
-| GPU hotspot, AMD/Intel GPU temperatures | Optional external provider: HWiNFO (shared memory on) or LibreHardwareMonitor |
+| GPU hotspot, AMD/Intel GPU power in watts | Optional external provider: HWiNFO (shared memory on) or LibreHardwareMonitor |
 
 ## How FrameKit gets administrator rights
 

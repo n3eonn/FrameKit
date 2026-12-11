@@ -15,6 +15,7 @@ pub mod dwrite;
 pub mod elevation;
 pub mod etw;
 pub mod gpu;
+pub mod kmt;
 pub mod overlay;
 pub mod pawnio;
 pub mod pdh;
@@ -27,10 +28,11 @@ pub mod util;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
+use framekit_core::capture::Recording;
 use framekit_core::metrics::{Availability, Telemetry};
 use framekit_core::model::Document;
 use framekit_core::profile::{Hotkey, TargetMatch, VisibilityMode};
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 
 /// What the overlay should show, written by the editor.
 #[derive(Clone, Debug)]
@@ -44,6 +46,8 @@ pub struct OverlayConfig {
     pub visibility: VisibilityMode,
     pub hz: u32,
     pub hotkey: Hotkey,
+    /// Starts/stops a benchmark recording (`None` = no hotkey).
+    pub record_hotkey: Option<Hotkey>,
     /// Pixel scale applied to the whole layout (1.0 = document pixels).
     pub scale: f32,
 }
@@ -59,6 +63,7 @@ impl Default for OverlayConfig {
             visibility: VisibilityMode::TargetFocused,
             hz: 30,
             hotkey: Hotkey { modifiers: 6, vk: 0x79 },
+            record_hotkey: Some(Hotkey { modifiers: 6, vk: 0x7A }),
             scale: 1.0,
         }
     }
@@ -79,6 +84,7 @@ pub struct OverlayStatus {
     pub target_dpi: u32,
     pub error: Option<String>,
     pub hotkey_error: Option<String>,
+    pub record_hotkey_error: Option<String>,
     /// Measured overlay cost: mean / max CPU time per rendered frame (ms) and frames/s.
     pub render_ms_avg: f64,
     pub render_ms_max: f64,
@@ -139,6 +145,10 @@ pub struct Shared {
     pub stop: AtomicBool,
     /// Incremented by the hotkey so the editor can react.
     pub hotkey_presses: AtomicU64,
+    /// Incremented by the recording hotkey; the editor starts or stops the recording.
+    pub record_presses: AtomicU64,
+    /// The benchmark recording in progress, fed by the collector thread.
+    pub recording: Mutex<Option<Recording>>,
 }
 
 impl Shared {
@@ -151,6 +161,8 @@ impl Shared {
             collector_status: RwLock::new(CollectorStatus::default()),
             stop: AtomicBool::new(false),
             hotkey_presses: AtomicU64::new(0),
+            record_presses: AtomicU64::new(0),
+            recording: Mutex::new(None),
         })
     }
 

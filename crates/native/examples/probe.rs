@@ -4,6 +4,7 @@
 //!   cargo run -p framekit-native --example probe            sensors only
 //!   cargo run -p framekit-native --example probe -- overlay show the Detailed preset on monitor 1 for 15 s
 //!   cargo run -p framekit-native --example probe -- frames <exe>  frame stats for a running app
+//!   REC=1 REC_SHOT=badge.png ... -- overlay 5                  also show (and capture) the REC badge
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -50,7 +51,21 @@ fn main() {
                     ..Default::default()
                 });
             }
+            if std::env::var("REC").is_ok() {
+                // Show the recording badge (top center).
+                *shared.recording.lock() = Some(framekit_core::capture::Recording::new("probe", util::now()));
+            }
             std::thread::sleep(Duration::from_secs(3));
+            if let (Ok(path), true) = (std::env::var("REC_SHOT"), std::env::var("REC").is_ok()) {
+                let r = m[0].rect;
+                let cap = targets::IRect {
+                    x: r.x + r.w / 2 - 160,
+                    y: r.y,
+                    w: 320,
+                    h: 80,
+                };
+                println!("badge capture: {:?}", framekit_native::diag::capture_png(cap, &path));
+            }
             let r = m[0].rect;
             let probe = (r.x + r.w - 150, r.y + 100);
             println!(

@@ -6,10 +6,12 @@
 //! * [`metrics`] – metric ids, units, the telemetry store and sensor descriptions
 //! * [`expr`]    – the restricted expression language
 //! * [`frames`]  – FPS / frametime statistics from measured presents
+//! * [`capture`] – benchmark recordings (CSV + summary)
 //! * [`ops`]     – structural editing operations
 //! * [`presets`] – primitive defaults, smart widgets and layout presets
 //! * [`profile`] – profiles, settings and JSON storage
 
+pub mod capture;
 pub mod color;
 pub mod display;
 pub mod expr;

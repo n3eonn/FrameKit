@@ -31,7 +31,9 @@ When the game exits, FrameKit waits and re-attaches when an executable with the 
 
 Auto-detection treats a window as a game when its executable is in a typical game library folder
 (Steam, Epic, GOG, Xbox, Riot, Ubisoft, EA, Battle.net, `\Games\`), or when it covers its monitor and
-presents frames (or ETW is unavailable).
+presents frames (or ETW is unavailable). Browsers and desktop apps are never auto-detected, even when they
+play fullscreen video: known executables, Gecko browsers (`xul.dll` next to the exe) and Electron/CEF apps
+(`resources.pak` with `chrome_100_percent.pak`) are excluded unless they run from a game library folder.
 
 ## Known limitations
 

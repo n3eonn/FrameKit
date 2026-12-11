@@ -188,3 +188,9 @@ pub fn running_as_other_user() -> bool {
     };
     !over.to_string_lossy().to_lowercase().starts_with(&own.to_string_lossy().to_lowercase())
 }
+
+/// Local time as `2026-12-11_14-03-22`, for file names.
+pub fn local_stamp() -> String {
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    format!("{:04}-{:02}-{:02}_{:02}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
+}

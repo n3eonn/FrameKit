@@ -138,6 +138,14 @@ pub enum Modal {
     Sensors,
     Update,
     Diagnostics,
+    Recording,
+}
+
+/// The global hotkeys that can be rebound in Settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HotkeySlot {
+    Toggle,
+    Record,
 }
 
 pub struct Toast {
@@ -204,6 +212,11 @@ pub struct Editor {
     pub doc_shots: bool,
     pub collapsed: std::collections::HashSet<NodeId>,
     pub recording_hotkey: bool,
+    /// Which hotkey `recording_hotkey` captures.
+    pub hotkey_slot: HotkeySlot,
+    pub last_record_presses: u64,
+    /// The last finished benchmark recording (summary dialog).
+    pub last_recording: Option<crate::recording::Finished>,
     pub last_seq: u64,
     pub last_target_exe: String,
     pub last_hotkey_presses: u64,
@@ -287,6 +300,9 @@ impl Editor {
             doc_shots: false,
             collapsed: Default::default(),
             recording_hotkey: false,
+            hotkey_slot: HotkeySlot::Toggle,
+            last_record_presses: 0,
+            last_recording: None,
             last_seq: 0,
             last_target_exe: String::new(),
             last_hotkey_presses: 0,
@@ -857,6 +873,7 @@ impl Editor {
             cfg.visibility = s.visibility;
             cfg.hz = s.overlay_hz;
             cfg.hotkey = s.toggle_hotkey;
+            cfg.record_hotkey = Some(s.record_hotkey);
         }
         let mut c = self.shared.collector.write();
         c.interval_ms = s.sensor_interval_ms;
@@ -1008,6 +1025,13 @@ impl Editor {
         let presses = self.shared.hotkey_presses.load(std::sync::atomic::Ordering::Relaxed);
         if presses != self.last_hotkey_presses {
             self.last_hotkey_presses = presses;
+            redraw = true;
+        }
+        if self.poll_record_hotkey(cx) {
+            redraw = true;
+        }
+        // The toolbar timer while recording.
+        if n.is_multiple_of(5) && self.is_recording() {
             redraw = true;
         }
         if let Some(t) = &self.toast {

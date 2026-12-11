@@ -12,7 +12,8 @@
 
 - **Editor**: a Figma-style canvas built with [GPUI](https://gpui.rs) and gpui-component (via `gpui-kit`).
 - **Overlay**: a separate click-through window drawn with Direct2D on a DirectComposition swap chain.
-- **Data**: real measurements only — NVML, DXGI, Windows performance counters (PDH), ETW present events
+- **Data**: real measurements only — NVML, DXGI, the WDDM kernel GPU perf data (temperature and clocks on
+  NVIDIA, AMD and Intel), Windows performance counters (PDH), ETW present events
   (the same events PresentMon uses), and optional HWiNFO / LibreHardwareMonitor sensors. Anything that
   cannot be measured shows **N/A**.
 
@@ -88,6 +89,9 @@ in exact-fullscreen windows (e.g. Minecraft) need a windowed mode; see
   `fps < 60 && gpu.util > 95`) with no loops, assignments or side effects.
 - **Profiles**: unlimited, per-game assignment with automatic switching, a default profile,
   duplicate, import/export (`.framekit.json`), autosave (one second after the last change).
+- **Benchmark recordings**: Record button or Ctrl+Shift+F11 in game; every frametime plus GPU/CPU sensors to
+  CSV, a summary with average FPS, 1% / 0.1% lows, worst frame and stutters, and a REC timer on the overlay.
+  See [docs/SENSORS.md](docs/SENSORS.md#benchmark-recordings).
 - **Sensor browser**: every sensor with its source API, device, live value, unit and availability
   (with the reason when unavailable). Choose the GPU and the CPU temperature sensor in Settings.
 - **System tray**, single instance, global show/hide hotkey, configurable refresh rates.
@@ -143,6 +147,7 @@ Diagnostics:
 
 ```powershell
 cargo run -p framekit-native --example probe                 # live sensor values and availability
+cargo run -p framekit-native --example gpu_kmt               # kernel GPU perf data next to NVML, per adapter
 cargo run -p framekit-native --example probe -- overlay 20   # show the overlay on monitor 1 and measure it
 cargo run -p framekit-native --example probe -- frames game.exe   # frame statistics (run elevated)
 target\debug\FrameKit.exe --selftest C:\temp\framekit-selftest --data-dir C:\temp\framekit-data   # scripted editor test with screenshots

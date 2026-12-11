@@ -448,6 +448,43 @@ pub fn run(view: Entity<Editor>, dir: String, window: &mut Window, cx: &mut App)
             wait(500).await;
             let _ = writeln!(log, "screenshot {}", shot(&dir, "07-settings"));
 
+            // 9b. Benchmark recording: start, feed frames, stop -> summary dialog and files.
+            let rec_dir = std::path::Path::new(&dir).join("recordings");
+            std::env::set_var("FRAMEKIT_RECORDINGS_DIR", &rec_dir);
+            let started = view.update_in(cx, |e, _, cx| {
+                e.modal = None;
+                e.toggle_recording(cx);
+                e.is_recording()
+            });
+            check!(started.unwrap_or(false), "record button starts a recording");
+            wait(300).await;
+            let _ = writeln!(log, "screenshot {}", shot(&dir, "07b-recording"));
+            let r = view.update_in(cx, |e, _, cx| {
+                if let Some(rec) = e.shared.recording.lock().as_mut() {
+                    let t0 = rec.start;
+                    for i in 1..=600 {
+                        let ms = if i % 100 == 0 { 40.0 } else { 8.0 };
+                        rec.frame(t0 + i as f64 * 0.008, ms);
+                    }
+                    rec.sample(t0 + 5.0, &framekit_core::metrics::Telemetry::default());
+                }
+                e.toggle_recording(cx);
+                let f = e.last_recording.clone();
+                (
+                    e.is_recording(),
+                    e.modal == Some(Modal::Recording),
+                    f.as_ref().map(|f| (f.summary.frames, f.summary.stutters, f.summary.low1.map(|v| v.round()))),
+                    f.and_then(|f| f.csv).is_some_and(|c| c.is_file()),
+                )
+            });
+            if let Ok((still, modal, stats, saved)) = r {
+                check!(!still && modal, "stopping shows the summary dialog");
+                check!(stats == Some((600, 6, Some(25.0))), "summary counts frames, stutters and 1% low: {stats:?}");
+                check!(saved, "recording CSV written to {}", rec_dir.display());
+            }
+            wait(400).await;
+            let _ = writeln!(log, "screenshot {}", shot(&dir, "07c-recording-summary"));
+
             // 10. Simulated preview is labeled; live mode never uses simulated values.
             let r = view.update_in(cx, |e, w, cx| {
                 e.modal = None;

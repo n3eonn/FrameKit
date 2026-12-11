@@ -144,6 +144,8 @@ pub struct Settings {
     pub overlay_hz: u32,
     pub sensor_interval_ms: u32,
     pub toggle_hotkey: Hotkey,
+    /// Starts and stops a benchmark recording (in game and in the editor).
+    pub record_hotkey: Hotkey,
     /// Adapter index for `gpu.*`; `None` = automatic (the discrete GPU). Stored under a new
     /// key: 0.1.x saved `selected_gpu: 0` by default, which is the iGPU on laptops.
     pub gpu: Option<usize>,
@@ -187,6 +189,10 @@ impl Default for Settings {
             toggle_hotkey: Hotkey {
                 modifiers: 2 | 4,
                 vk: 0x79, // F10
+            },
+            record_hotkey: Hotkey {
+                modifiers: 2 | 4,
+                vk: 0x7A, // F11
             },
             gpu: None,
             cpu_temp_sensor: None,
@@ -426,5 +432,6 @@ mod tests {
     #[test]
     fn hotkey_label() {
         assert_eq!(Settings::default().toggle_hotkey.label(), "Ctrl+Shift+F10");
+        assert_eq!(Settings::default().record_hotkey.label(), "Ctrl+Shift+F11");
     }
 }

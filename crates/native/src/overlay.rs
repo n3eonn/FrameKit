@@ -44,15 +44,19 @@ use crate::util::{now, Wide};
 use crate::Shared;
 
 static HOTKEY_HIT: AtomicBool = AtomicBool::new(false);
+static RECORD_HIT: AtomicBool = AtomicBool::new(false);
 const HOTKEY_ID: i32 = 0x4F46;
+const RECORD_HOTKEY_ID: i32 = 0x4F47;
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_HOTKEY => {
-            if wp.0 as i32 == HOTKEY_ID {
-                HOTKEY_HIT.store(true, Ordering::SeqCst);
+            match wp.0 as i32 {
+                HOTKEY_ID => HOTKEY_HIT.store(true, Ordering::SeqCst),
+                RECORD_HOTKEY_ID => RECORD_HIT.store(true, Ordering::SeqCst),
+                _ => {}
             }
             LRESULT(0)
         }
@@ -571,10 +575,11 @@ pub fn spawn(shared: Arc<Shared>) -> JoinHandle<()> {
         .expect("spawn overlay")
 }
 
-fn register_hotkey(hwnd: HWND, hk: Hotkey) -> Option<String> {
+fn register_hotkey(hwnd: HWND, id: i32, hk: Option<Hotkey>) -> Option<String> {
+    let hk = hk?;
     unsafe {
-        let _ = UnregisterHotKey(Some(hwnd), HOTKEY_ID);
-        match RegisterHotKey(Some(hwnd), HOTKEY_ID, HOT_KEY_MODIFIERS(hk.modifiers) | MOD_NOREPEAT, hk.vk) {
+        let _ = UnregisterHotKey(Some(hwnd), id);
+        match RegisterHotKey(Some(hwnd), id, HOT_KEY_MODIFIERS(hk.modifiers) | MOD_NOREPEAT, hk.vk) {
             Ok(()) => None,
             Err(e) => Some(format!("Could not register {}: {} (in use by another application?)", hk.label(), e.message())),
         }
@@ -598,6 +603,7 @@ fn run(shared: &Shared) -> windows::core::Result<()> {
     let mut shown = false;
     let mut hidden_by_hotkey = false;
     let mut hotkey: Option<Hotkey> = None;
+    let mut record_hotkey: Option<Option<Hotkey>> = None;
     let mut last_seq = u64::MAX;
     let mut last_rev = u64::MAX;
     let mut last_rect = IRect::default();
@@ -619,9 +625,22 @@ fn run(shared: &Shared) -> windows::core::Result<()> {
         }
         let cfg = shared.overlay.read().clone();
         if hotkey != Some(cfg.hotkey) {
-            let err = register_hotkey(hwnd, cfg.hotkey);
+            let err = register_hotkey(hwnd, HOTKEY_ID, Some(cfg.hotkey));
             shared.status.write().hotkey_error = err;
             hotkey = Some(cfg.hotkey);
+        }
+        if record_hotkey != Some(cfg.record_hotkey) {
+            if cfg.record_hotkey.is_none() {
+                unsafe {
+                    let _ = UnregisterHotKey(Some(hwnd), RECORD_HOTKEY_ID);
+                }
+            }
+            let err = register_hotkey(hwnd, RECORD_HOTKEY_ID, cfg.record_hotkey);
+            shared.status.write().record_hotkey_error = err;
+            record_hotkey = Some(cfg.record_hotkey);
+        }
+        if RECORD_HIT.swap(false, Ordering::SeqCst) {
+            shared.record_presses.fetch_add(1, Ordering::Relaxed);
         }
         if HOTKEY_HIT.swap(false, Ordering::SeqCst) {
             hidden_by_hotkey = !hidden_by_hotkey;
@@ -787,6 +806,10 @@ fn run(shared: &Shared) -> windows::core::Result<()> {
                 )
             };
             scale_list(&mut dl, scale);
+            if let Some(elapsed) = shared.recording.lock().as_ref().map(|r| r.elapsed()) {
+                let dpi = shared.status.read().target_dpi.max(96) as f32 / 96.0;
+                dl.cmds.extend(framekit_core::capture::rec_badge(r.w as f32, dpi, elapsed));
+            }
             let built = now();
             let result = renderer.render(&dl, r.w as u32, r.h as u32);
             let total = now() - started;
