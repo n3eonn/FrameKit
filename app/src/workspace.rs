@@ -623,6 +623,11 @@ impl Editor {
                     e.settings_changed(cx);
                 },
             ))
+            .child(icon_btn("shortcuts", "keyboard", p, false, "Keyboard shortcuts (F1)", cx, |e, _, cx| {
+                e.popover = None;
+                e.modal = Some(Modal::Shortcuts);
+                cx.notify();
+            }))
             .child(div().font_family(MONO).child(format!("{}×{}", dw, dh)))
             .child(icon_btn("zout", "zoom-out", p, false, "Zoom out (Ctrl+-)", cx, |e, _, cx| {
                 let c = e.canvas_bounds.get().center();
@@ -676,6 +681,12 @@ impl Editor {
             } else {
                 self.select(Vec::new(), window, cx);
             }
+            cx.notify();
+            return;
+        }
+        if key == "f1" {
+            self.popover = None;
+            self.modal = if self.modal == Some(Modal::Shortcuts) { None } else { Some(Modal::Shortcuts) };
             cx.notify();
             return;
         }
@@ -747,7 +758,7 @@ impl Focusable for Editor {
 
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = Pal::new(self.settings.accent);
+        let p = Pal::new(self.settings.editor_theme, self.settings.accent);
         let toolbar = self.render_toolbar(p, cx);
         let notice = self.render_notice(p, cx);
         let left = self.render_left(p, cx);

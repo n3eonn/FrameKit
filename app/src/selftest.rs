@@ -448,6 +448,67 @@ pub fn run(view: Entity<Editor>, dir: String, window: &mut Window, cx: &mut App)
             wait(500).await;
             let _ = writeln!(log, "screenshot {}", shot(&dir, "07-settings"));
 
+            // 9a. Editor themes: every theme renders Settings and the sensor browser; the
+            // choice persists in settings.
+            use framekit_core::profile::EditorTheme;
+            for (theme, name) in [
+                (EditorTheme::Light, "light"),
+                (EditorTheme::Midnight, "midnight"),
+                (EditorTheme::Graphite, "graphite"),
+            ] {
+                let _ = view.update_in(cx, |e, _, cx| {
+                    e.set_editor_theme(theme, cx);
+                    e.modal = Some(Modal::Settings);
+                    cx.notify();
+                });
+                wait(500).await;
+                let _ = writeln!(log, "screenshot {}", shot(&dir, &format!("07t-settings-{name}")));
+                let _ = view.update_in(cx, |e, _, cx| {
+                    e.modal = None;
+                    cx.notify();
+                });
+                wait(400).await;
+                let _ = writeln!(log, "screenshot {}", shot(&dir, &format!("07t-editor-{name}")));
+                let _ = view.update_in(cx, |e, _, cx| {
+                    e.modal = Some(Modal::Sensors);
+                    cx.notify();
+                });
+                wait(500).await;
+                let _ = writeln!(log, "screenshot {}", shot(&dir, &format!("07t-sensors-{name}")));
+            }
+            let _ = view.update_in(cx, |e, _, cx| {
+                e.modal = Some(Modal::Shortcuts);
+                cx.notify();
+            });
+            wait(400).await;
+            let _ = writeln!(log, "screenshot {}", shot(&dir, "07t-shortcuts-graphite"));
+            let back = view.update_in(cx, |e, _, cx| {
+                e.modal = None;
+                e.set_editor_theme(EditorTheme::Dark, cx);
+                e.settings.editor_theme
+            });
+            check!(back.ok() == Some(EditorTheme::Dark), "editor theme switches and back");
+
+            // 9a'. Overlay style: one undo step restores the document exactly.
+            let styled = view.update_in(cx, |e, w, cx| {
+                let before = e.doc().clone();
+                e.apply_overlay_style(framekit_core::styles::OverlayStyle::Neon, cx);
+                let changed = *e.doc() != before;
+                (before, changed, w.window_handle())
+            });
+            wait(500).await;
+            let _ = writeln!(log, "screenshot {}", shot(&dir, "07s-style-neon"));
+            if let Ok((before, changed, _)) = styled {
+                let restored = view.update_in(cx, |e, w, cx| {
+                    e.undo(w, cx);
+                    *e.doc() == before
+                });
+                check!(
+                    changed && restored.unwrap_or(false),
+                    "overlay style restyles the profile and Ctrl+Z restores it"
+                );
+            }
+
             // 9b. Benchmark recording: start, feed frames, stop -> summary dialog and files.
             let rec_dir = std::path::Path::new(&dir).join("recordings");
             std::env::set_var("FRAMEKIT_RECORDINGS_DIR", &rec_dir);

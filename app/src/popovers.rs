@@ -19,7 +19,7 @@ pub fn set_color(e: &mut Editor, field: &ColorField, c: Option<Color>, cx: &mut 
     if *field == ColorField::Accent {
         if let Some(c) = c {
             e.settings.accent = c;
-            crate::theme::apply(c, cx);
+            crate::theme::apply(e.settings.editor_theme, c, cx);
             e.settings_changed(cx);
         }
         return;
@@ -95,6 +95,7 @@ impl Editor {
             PopKind::Target => self.pop_target(p, window, cx),
             PopKind::Profile => self.pop_profile(p, cx),
             PopKind::NewProfile => self.pop_new_profile(p, cx),
+            PopKind::OverlayStyle => self.pop_overlay_style(p, cx),
             PopKind::Metric(f) => self.pop_metric(f.clone(), p, window, cx),
             PopKind::Font => self.pop_font(p, window, cx),
             PopKind::Weight => self.pop_weight(p, cx),
@@ -303,6 +304,12 @@ impl Editor {
                 }
                 cx.notify();
             }))
+            .child(menu_item("p-style", "Overlay style…", p, false, cx, |e, _, cx| {
+                if let Some(pp) = e.popover.as_mut() {
+                    pp.kind = PopKind::OverlayStyle;
+                }
+                cx.notify();
+            }))
             .child(menu_item("p-dup", "Duplicate", p, false, cx, |e, w, cx| {
                 e.popover = None;
                 e.duplicate_profile(w, cx)
@@ -316,10 +323,63 @@ impl Editor {
                 e.export_profile(w, cx)
             }))
             .child(menu_sep(p))
-            .child(menu_item("p-del", "Delete profile", p, false, cx, |e, w, cx| {
+            .child(menu_item("p-del", "Delete profile…", p, false, cx, |e, w, cx| {
                 e.popover = None;
-                e.delete_profile(w, cx)
+                e.confirm_delete_profile(w, cx)
             }))
+            .into_any_element()
+    }
+
+    fn pop_overlay_style(&mut self, p: Pal, cx: &mut Context<Self>) -> AnyElement {
+        use framekit_core::styles::OverlayStyle;
+        let mut list = panel(p)
+            .w(px(300.))
+            .child(div().px(px(8.)).py(px(4.)).text_size(px(10.)).text_color(p.dim).child("RESTYLE THIS PROFILE"));
+        for style in OverlayStyle::ALL {
+            let c = style.colors();
+            let dots = div()
+                .flex()
+                .gap(px(3.))
+                .child(
+                    div()
+                        .size(px(14.))
+                        .rounded(px(3.))
+                        .bg(hsla(c.card.with_alpha(255)))
+                        .border_1()
+                        .border_color(p.border_strong),
+                )
+                .children(c.series[..3].iter().map(|s| div().size(px(10.)).rounded_full().bg(hsla(*s))));
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!("style-{}", style.label())))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .px(px(8.))
+                    .py(px(6.))
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(p.hover))
+                    .child(dots)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(div().text_size(px(12.)).text_color(p.text).child(style.label()))
+                            .child(div().text_size(px(10.)).text_color(p.dim).child(style.description())),
+                    )
+                    .on_click(cx.listener(move |e, _: &ClickEvent, _, cx| e.apply_overlay_style(style, cx))),
+            );
+        }
+        list.child(menu_sep(p))
+            .child(
+                div()
+                    .px(px(8.))
+                    .py(px(4.))
+                    .text_size(px(10.))
+                    .text_color(p.dim)
+                    .child("Threshold colors (e.g. red when hot) are kept. Ctrl+Z undoes it."),
+            )
             .into_any_element()
     }
 

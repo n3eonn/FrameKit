@@ -25,5 +25,6 @@ pub mod ops;
 pub mod presets;
 pub mod profile;
 pub mod sim;
+pub mod styles;
 
 pub use color::Color;

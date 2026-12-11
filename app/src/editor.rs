@@ -113,6 +113,7 @@ pub enum PopKind {
     Target,
     Profile,
     NewProfile,
+    OverlayStyle,
     Metric(MetricField),
     Font,
     Weight,
@@ -139,6 +140,7 @@ pub enum Modal {
     Update,
     Diagnostics,
     Recording,
+    Shortcuts,
 }
 
 /// The global hotkeys that can be rebound in Settings.
@@ -769,6 +771,64 @@ impl Editor {
         self.switch_profile(idx, window, cx);
     }
 
+    /// Restores default settings after asking; profiles, their assignment and the target stay.
+    pub fn confirm_reset_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            "Reset all settings to their defaults?",
+            Some("Theme, hotkeys, refresh rates, sensor choices and startup options are reset. Your profiles are kept."),
+            &["Reset", "Cancel"],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await != Ok(0) {
+                return;
+            }
+            let _ = this.update_in(cx, |this, _, cx| {
+                let old = std::mem::take(&mut this.settings);
+                this.settings.active_profile = old.active_profile;
+                this.settings.default_profile = old.default_profile;
+                this.settings.target = old.target;
+                this.settings.overlay_enabled = old.overlay_enabled;
+                this.settings.skipped_update = old.skipped_update;
+                this.settings.diagnostics_prompted = old.diagnostics_prompted;
+                crate::theme::apply(this.settings.editor_theme, this.settings.accent, cx);
+                this.settings_changed(cx);
+                this.notify("Settings reset to defaults");
+            });
+        })
+        .detach();
+    }
+
+    /// Asks before deleting the active profile (the file is removed; there is no undo).
+    pub fn confirm_delete_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.profiles.len() <= 1 {
+            self.notify_error("Keep at least one profile.");
+            return;
+        }
+        let name = self.profiles[self.active].name.clone();
+        let id = self.profiles[self.active].id.clone();
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &format!("Delete the profile \"{name}\"?"),
+            Some("Its layout is removed from this PC and cannot be undone. Export it first to keep a copy."),
+            &["Delete", "Cancel"],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await != Ok(0) {
+                return;
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                // Only if the same profile is still the active one.
+                if this.profiles.get(this.active).is_some_and(|p| p.id == id) {
+                    this.delete_profile(window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
     pub fn delete_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.profiles.len() <= 1 {
             self.notify_error("Keep at least one profile.");
@@ -881,6 +941,19 @@ impl Editor {
         c.cpu_temp_sensor = s.cpu_temp_sensor.clone();
         c.enable_hwinfo = s.enable_hwinfo;
         c.enable_lhm = s.enable_lhm;
+    }
+
+    pub fn set_editor_theme(&mut self, t: framekit_core::profile::EditorTheme, cx: &mut Context<Self>) {
+        self.settings.editor_theme = t;
+        crate::theme::apply(t, self.settings.accent, cx);
+        self.settings_changed(cx);
+    }
+
+    /// Recolors the whole profile with an overlay style (one undo step).
+    pub fn apply_overlay_style(&mut self, style: framekit_core::styles::OverlayStyle, cx: &mut Context<Self>) {
+        self.popover = None;
+        self.edit(cx, move |d, _| framekit_core::styles::apply_style(d, style));
+        self.notify(format!("Applied the {} overlay style (Ctrl+Z to undo)", style.label()));
     }
 
     pub fn settings_changed(&mut self, cx: &mut Context<Self>) {

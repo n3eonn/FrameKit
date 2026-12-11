@@ -181,8 +181,8 @@ fn open_or_focus(shared: &Arc<Shared>, cx: &mut App) {
     };
     let shared = shared.clone();
     match gpui_kit::open_window(options, cx, move |window, cx| {
-        let accent = framekit_core::profile::Store::new(util::app_dir()).load_settings().accent;
-        theme::apply(accent, cx);
+        let st = framekit_core::profile::Store::new(util::app_dir()).load_settings();
+        theme::apply(st.editor_theme, st.accent, cx);
         let view = cx.new(|cx| editor::Editor::new(shared, window, cx));
         if let Some(dir) = cx.global::<Windows>().selftest.clone() {
             selftest::run(view.clone(), dir, window, cx);

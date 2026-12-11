@@ -1,7 +1,8 @@
 //! Settings and the sensor browser.
 
 use framekit_core::metrics::{Availability, Category};
-use framekit_core::profile::{Hotkey, VisibilityMode};
+use framekit_core::profile::{EditorTheme, Hotkey, VisibilityMode, ACCENT_PRESETS};
+use framekit_core::Color;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -339,6 +340,84 @@ impl Editor {
             .into_any_element()
     }
 
+    fn shortcuts_body(&self, p: Pal) -> AnyElement {
+        let s = &self.settings;
+        let groups: Vec<(&str, Vec<(String, &str)>)> = vec![
+            (
+                "In game (global)",
+                vec![
+                    (s.toggle_hotkey.label(), "Show or hide the overlay"),
+                    (s.record_hotkey.label(), "Start or stop a benchmark recording"),
+                ],
+            ),
+            (
+                "Editing",
+                vec![
+                    ("Ctrl+Z  /  Ctrl+Y".into(), "Undo / redo (also Ctrl+Shift+Z)"),
+                    ("Ctrl+C  /  Ctrl+X  /  Ctrl+V".into(), "Copy, cut, paste"),
+                    ("Ctrl+D".into(), "Duplicate"),
+                    ("Delete".into(), "Delete the selection"),
+                    ("Ctrl+A".into(), "Select everything"),
+                    ("Esc".into(), "Close a menu or dialog, leave preview, clear the selection"),
+                    ("Arrow keys".into(), "Nudge by 1 px (Shift: 10 px)"),
+                    ("Ctrl+G  /  Ctrl+Shift+G".into(), "Group / ungroup"),
+                    ("[  /  ]".into(), "Send backward / bring forward"),
+                    ("Ctrl+[  /  Ctrl+]".into(), "Send to back / bring to front"),
+                    ("Ctrl+L".into(), "Lock or unlock"),
+                    ("Ctrl+Shift+H".into(), "Hide or show"),
+                ],
+            ),
+            (
+                "View",
+                vec![
+                    ("Ctrl+0".into(), "Fit the canvas to the window"),
+                    ("Ctrl+=  /  Ctrl+-".into(), "Zoom in / out (also Ctrl+mouse wheel)"),
+                    ("Space + drag".into(), "Pan the canvas"),
+                    ("P".into(), "Preview without selection and guides"),
+                    ("K".into(), "Scale content when resizing"),
+                    ("Alt while dragging".into(), "Turn off snapping"),
+                    ("F1".into(), "This list"),
+                ],
+            ),
+        ];
+        let mut col = div().flex().flex_col().gap(px(14.)).p(px(16.));
+        for (title, items) in groups {
+            let mut g = div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(div().text_size(px(10.)).text_color(p.dim).mb(px(4.)).child(title.to_uppercase()));
+            for (keys, what) in items {
+                g = g.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .py(px(3.))
+                        .child(
+                            div().w(px(200.)).flex_none().child(
+                                div()
+                                    .px(px(6.))
+                                    .py(px(1.))
+                                    .rounded(px(3.))
+                                    .bg(p.raised)
+                                    .border_1()
+                                    .border_color(p.border)
+                                    .text_size(px(11.))
+                                    .font_family(MONO)
+                                    .text_color(p.text)
+                                    .child(keys),
+                            ),
+                        )
+                        .child(div().text_size(px(12.)).text_color(p.muted).child(what)),
+                );
+            }
+            col = col.child(g);
+        }
+        col.child(div().text_size(px(10.)).text_color(p.dim).child("Editing and view shortcuts work while the canvas or the layer list has focus (click the canvas first if you were typing in a field). The global hotkeys can be changed in Settings."))
+            .into_any_element()
+    }
+
     pub fn render_modal(&mut self, p: Pal, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let m = self.modal?;
         let (title, body, width) = match m {
@@ -347,6 +426,7 @@ impl Editor {
             Modal::Update => ("Update available", self.update_body(p, cx), 480.),
             Modal::Diagnostics => ("Hardware report", self.diagnostics_body(p, cx), 620.),
             Modal::Recording => ("Recording finished", self.recording_body(p, cx), 520.),
+            Modal::Shortcuts => ("Keyboard shortcuts", self.shortcuts_body(p), 560.),
         };
         Some(
             div()
@@ -757,17 +837,51 @@ impl Editor {
 
         // Appearance
         col = col.child(
-            section("Appearance", p).child(
-                row("Accent", p)
-                    .child(swatch("accent", Some(s.accent), p, cx, |e, at, _, cx| {
-                        e.popover = Some(Popover {
-                            kind: PopKind::Color(ColorField::Accent),
-                            at,
-                        });
-                        cx.notify();
-                    }))
-                    .child(div().text_size(px(11.)).font_family(MONO).text_color(p.muted).child(s.accent.to_hex())),
-            ),
+            section("Appearance", p)
+                .child(row("Theme", p).child(segmented(
+                    "editor-theme",
+                    EditorTheme::ALL.into_iter().map(|t| (t, t.label().into())).collect(),
+                    &s.editor_theme,
+                    p,
+                    cx,
+                    |e, t, _, cx| e.set_editor_theme(t, cx),
+                )))
+                .child(
+                    row("Accent", p)
+                        .child(div().flex().gap(px(6.)).children(ACCENT_PRESETS.into_iter().map(|(name, hex)| {
+                            let c = Color::hex(hex);
+                            let active = s.accent.with_alpha(255) == c;
+                            div()
+                                .id(SharedString::from(format!("accent-{name}")))
+                                .size(px(20.))
+                                .rounded_full()
+                                .bg(hsla(c))
+                                .cursor_pointer()
+                                .border_2()
+                                .border_color(if active { p.text } else { gpui_kit::transparent_black() })
+                                .hover(|d| d.border_color(p.muted))
+                                .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(name).build(w, cx))
+                                .on_click(cx.listener(move |e, _: &ClickEvent, _, cx| {
+                                    e.settings.accent = c;
+                                    crate::theme::apply(e.settings.editor_theme, c, cx);
+                                    e.settings_changed(cx);
+                                }))
+                        })))
+                        .child(swatch("accent", Some(s.accent), p, cx, |e, at, _, cx| {
+                            e.popover = Some(Popover {
+                                kind: PopKind::Color(ColorField::Accent),
+                                at,
+                            });
+                            cx.notify();
+                        }))
+                        .child(div().text_size(px(11.)).font_family(MONO).text_color(p.muted).child(s.accent.to_hex())),
+                )
+                .child(
+                    div()
+                        .text_size(px(10.))
+                        .text_color(p.dim)
+                        .child("The editor theme only changes FrameKit's window. To restyle the overlay itself, use Overlay style in the profile menu."),
+                ),
         );
 
         // App
@@ -825,6 +939,19 @@ impl Editor {
                             .font_family(crate::theme::SANS)
                             .text_size(px(10.))
                             .child("Measured live in this process. The overlay redraws only when values change and stops rendering while hidden."),
+                    ),
+            ),
+        );
+        col = col.child(
+            section("Reset", p).child(
+                hstack()
+                    .gap(px(10.))
+                    .child(button("s-reset", "Reset settings…", p, false, cx, |e, w, cx| e.confirm_reset_settings(w, cx)))
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(p.dim)
+                            .child("Restores every setting to its default. Profiles, their game assignments and the chosen game stay."),
                     ),
             ),
         );

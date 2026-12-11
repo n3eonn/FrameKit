@@ -128,10 +128,53 @@ pub enum VisibilityMode {
     Always,
 }
 
+/// The editor's own look (the overlay is styled per profile, see `styles`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum EditorTheme {
+    /// Charcoal (the original look).
+    #[default]
+    Dark,
+    /// Pure black surfaces, for OLED screens and dark rooms.
+    Midnight,
+    /// Softer, lighter grays.
+    Graphite,
+    Light,
+}
+
+impl EditorTheme {
+    pub const ALL: [EditorTheme; 4] = [EditorTheme::Dark, EditorTheme::Midnight, EditorTheme::Graphite, EditorTheme::Light];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            EditorTheme::Dark => "Dark",
+            EditorTheme::Midnight => "Midnight",
+            EditorTheme::Graphite => "Graphite",
+            EditorTheme::Light => "Light",
+        }
+    }
+
+    pub fn is_light(self) -> bool {
+        self == EditorTheme::Light
+    }
+}
+
+/// One-click accent colors offered in Settings → Appearance.
+pub const ACCENT_PRESETS: [(&str, u32); 8] = [
+    ("Green", 0x4ADE80),
+    ("Teal", 0x2DD4BF),
+    ("Blue", 0x60A5FA),
+    ("Violet", 0xA78BFA),
+    ("Pink", 0xF472B6),
+    ("Red", 0xF87171),
+    ("Orange", 0xFB923C),
+    ("Yellow", 0xFACC15),
+];
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub accent: Color,
+    pub editor_theme: EditorTheme,
     pub active_profile: Option<String>,
     pub default_profile: Option<String>,
     pub overlay_enabled: bool,
@@ -177,6 +220,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             accent: ACCENT,
+            editor_theme: EditorTheme::Dark,
             active_profile: None,
             default_profile: None,
             overlay_enabled: false,
@@ -360,6 +404,15 @@ pub fn export_profile(p: &Profile) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_settings_load_with_the_dark_theme() {
+        let s: Settings = serde_json::from_str(r##"{"accent":"#4ADE80FF","overlay_hz":60}"##).unwrap();
+        assert_eq!(s.editor_theme, EditorTheme::Dark);
+        assert_eq!(s.overlay_hz, 60);
+        let s: Settings = serde_json::from_str(r#"{"editor_theme":"Light"}"#).unwrap();
+        assert!(s.editor_theme.is_light());
+    }
 
     fn tmp() -> PathBuf {
         let d = std::env::temp_dir().join(format!("framekit-test-{}", new_id()));

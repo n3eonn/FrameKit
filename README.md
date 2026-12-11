@@ -94,6 +94,9 @@ in exact-fullscreen windows (e.g. Minecraft) need a windowed mode; see
 - **Benchmark recordings**: Record button or Ctrl+Shift+F11 in game; every frametime plus GPU/CPU sensors to
   CSV, a summary with average FPS, 1% / 0.1% lows, worst frame and stutters, and a REC timer on the overlay.
   See [docs/SENSORS.md](docs/SENSORS.md#benchmark-recordings).
+- **Themes**: four editor themes (Dark, Midnight, Graphite, Light) with accent presets, and seven one-click
+  overlay styles that restyle a whole profile (undoable). See [docs/THEMES.md](docs/THEMES.md).
+- **Shortcuts**: F1 shows every keyboard shortcut; destructive actions (delete profile, reset settings) ask first.
 - **Sensor browser**: every sensor with its source API, device, live value, unit and availability
   (with the reason when unavailable). Choose the GPU and the CPU temperature sensor in Settings.
 - **System tray**, single instance, global show/hide hotkey, configurable refresh rates.
