@@ -1,7 +1,7 @@
 //! Settings and the sensor browser.
 
 use framekit_core::metrics::{Availability, Category};
-use framekit_core::profile::{EditorTheme, Hotkey, VisibilityMode, ACCENT_PRESETS, UI_SCALES};
+use framekit_core::profile::{EditorTheme, Hotkey, VisibilityMode, ACCENT_PRESETS, OVERLAY_SCALES, UI_SCALES};
 use framekit_core::Color;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -625,6 +625,22 @@ impl Editor {
                         e.settings_changed(cx);
                     },
                 )))
+                .child(row("Size", p).child(segmented(
+                    "ovl-scale",
+                    std::iter::once((0u32, "Auto".into()))
+                        .chain(OVERLAY_SCALES.into_iter().map(|v| ((v * 100.0).round() as u32, format!("{:.0} %", v * 100.0).into())))
+                        .collect(),
+                    &((s.overlay_scale * 100.0).round() as u32),
+                    p,
+                    cx,
+                    |e, v, _, cx| {
+                        e.settings.overlay_scale = v as f32 / 100.0;
+                        e.settings_changed(cx);
+                    },
+                )))
+                .child(div().text_size(sp(10.)).text_color(p.dim).child(
+                    "Auto draws the overlay in proportion to the game's resolution (a layout designed at 1080p keeps its look at 1440p or 4K). A percentage draws it at a fixed size.",
+                ))
                 .child(
                     row("Hotkey", p)
                         .child(button(
@@ -918,6 +934,15 @@ impl Editor {
                             e.settings_changed(cx);
                         }))
                         .child(div().text_size(sp(11.)).text_color(p.dim).child("Start in the tray")),
+                )
+                .child(
+                    row("Login", p)
+                        .child(toggle("s-autostart", self.autostart, p, cx, |e, on, _, cx| e.set_autostart(on, cx)))
+                        .child(div().text_size(sp(11.)).text_color(p.dim).child(if self.settings.run_as_admin {
+                            "Start with Windows, in the tray, without an administrator prompt (one prompt when turning it on)"
+                        } else {
+                            "Start with Windows, in the tray"
+                        })),
                 ),
         );
 

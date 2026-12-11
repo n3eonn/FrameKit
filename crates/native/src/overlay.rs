@@ -792,7 +792,7 @@ fn run(shared: &Shared) -> windows::core::Result<()> {
             let started = now();
             // The first frame after (re)creating the device includes D3D/DComp setup; keep it out of the per-frame stats.
             let fresh_device = renderer.dev.is_none();
-            let scale = if cfg.scale > 0.0 { cfg.scale } else { 1.0 };
+            let scale = framekit_core::profile::overlay_scale(cfg.scale, r.h as f32, cfg.document.height);
             let mut dl = {
                 let tel = shared.telemetry.read();
                 let lay = layout(&cfg.document, r.w as f32 / scale, r.h as f32 / scale, &*tel, &mut exprs, &mut measurer);

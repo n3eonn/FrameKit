@@ -22,6 +22,16 @@ elevates silently. If you decline, it keeps running and shows a notice under the
   using *your* profiles and settings in `%APPDATA%\FrameKit`. The no-prompt task is not offered in this
   setup, because a task cannot elevate a standard account.
 
+## Start with Windows
+
+**Settings → Overlay → Login** adds a value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
+(`FrameKit.exe --tray --autostart`), so it starts in the tray and never opens the window at login. A
+Run entry cannot start elevated without a prompt, and FrameKit never shows UAC at login. If administrator
+rights are on and your account can use a scheduled task, turning the toggle on also creates a second
+task, "FrameKit (autostart)" (at logon, highest privileges), after one UAC prompt; login then starts
+elevated with no prompt. Otherwise the login start runs without administrator rights (frame timing and CPU
+sensors show N/A until you restart as administrator). Turning the toggle off, or uninstalling, removes both.
+
 A second launch of FrameKit (elevated or not) only brings the running copy to the front.
 
 ## Frame timing without administrator rights

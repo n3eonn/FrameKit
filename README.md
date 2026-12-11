@@ -98,6 +98,10 @@ in exact-fullscreen windows (e.g. Minecraft) need a windowed mode; see
   overlay styles that restyle a whole profile (undoable). See [docs/THEMES.md](docs/THEMES.md).
 - **Command palette**: Ctrl+K searches every action. The editor remembers its window position and offers a UI size
   setting (85–150 %). Hover an overlay style to preview it before applying.
+- **Overlay size**: *Auto* (new installs) draws the overlay in proportion to the game's height, so a layout
+  designed at 1080p looks the same at 1440p or 4K; fixed sizes 75–150 % are available. Existing installs keep 100 %.
+- **Battery card** (laptops): charge, state, time left, power mode and CPU/GPU power in one smart widget.
+- **Start with Windows**: *Settings → Overlay → Login*. Starts in the tray, never shows a UAC prompt at login.
 - **Shortcuts**: F1 shows every keyboard shortcut; destructive actions (delete profile, reset settings) ask first.
 - **Sensor browser**: every sensor with its source API, device, live value, unit and availability
   (with the reason when unavailable). Choose the GPU and the CPU temperature sensor in Settings.

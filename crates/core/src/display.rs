@@ -564,6 +564,43 @@ mod tests {
     }
 
     #[test]
+    fn battery_card_shows_text_metrics_and_colors_low_charge() {
+        let mut d = Document::default();
+        presets::insert_smart(&mut d, None, presets::Smart::Battery, 10.0, 10.0);
+        let mut t = Telemetry::default();
+        t.set("battery.pct", 64.0, Unit::Percent);
+        t.set("battery.drain", 21.0, Unit::Watts);
+        t.set_text("battery.state", "On battery");
+        t.set_text("battery.left", "1:12:00");
+        t.set_text("power.mode", "Balanced");
+        let texts = |dl: &DisplayList| -> Vec<String> {
+            dl.cmds
+                .iter()
+                .filter_map(|c| if let DrawCmd::Text { text, .. } = c { Some(text.clone()) } else { None })
+                .collect()
+        };
+        let shown = texts(&render(&d, &t));
+        assert!(shown.iter().any(|s| s == "On battery"), "{shown:?}");
+        assert!(shown.iter().any(|s| s == "1:12:00 left  ·  Balanced"), "{shown:?}");
+        assert!(shown.iter().any(|s| s == "64"), "{shown:?}");
+        // Low charge: the bar turns red, a healthy one keeps the accent.
+        let fills = |t: &Telemetry| {
+            render(&d, t)
+                .cmds
+                .iter()
+                .filter_map(|c| if let DrawCmd::Rect { fill: Some(f), .. } = c { Some(*f) } else { None })
+                .collect::<Vec<_>>()
+        };
+        let healthy = fills(&t);
+        t.set("battery.pct", 8.0, Unit::Percent);
+        let low = fills(&t);
+        assert!(
+            low.contains(&presets::HOT) && !healthy.contains(&presets::HOT),
+            "healthy {healthy:?} low {low:?}"
+        );
+    }
+
+    #[test]
     fn value_uses_conditional_color_and_na() {
         let mut d = Document::default();
         let mut w = presets::value_widget("gpu.temp", 20.0, Color::WHITE);

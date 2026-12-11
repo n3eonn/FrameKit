@@ -300,13 +300,33 @@ fn main() {
         return;
     }
     // Frame timing and CPU sensors need administrator rights: ask once per start.
-    if !selftest && settings.run_as_admin && !elevation::is_elevated() && !args.iter().any(|a| a == "--no-elevate") {
-        if elevation::task_exists() && elevation::run_task() {
-            return;
-        }
-        match elevation::relaunch_elevated("--elevated-restart") {
-            Ok(()) => return,
-            Err(e) => util::log(format!("continuing without administrator rights: {e}")),
+    let autostart = args.iter().any(|a| a == "--autostart");
+    if !selftest && !args.iter().any(|a| a == "--no-elevate") {
+        use framekit_native::autostart::{self, StartAction};
+        let action = autostart::start_action(
+            autostart,
+            settings.run_as_admin,
+            elevation::is_elevated(),
+            elevation::task_exists(),
+            autostart::task_exists(),
+        );
+        match action {
+            StartAction::Continue => {}
+            StartAction::RunAutostartTask => {
+                if autostart::run_task() {
+                    return;
+                }
+                util::log("could not start the at-logon task; continuing without administrator rights");
+            }
+            StartAction::RunElevatedTask | StartAction::RelaunchElevated => {
+                if action == StartAction::RunElevatedTask && elevation::run_task() {
+                    return;
+                }
+                match elevation::relaunch_elevated("--elevated-restart") {
+                    Ok(()) => return,
+                    Err(e) => util::log(format!("continuing without administrator rights: {e}")),
+                }
+            }
         }
     }
 
@@ -330,7 +350,7 @@ fn main() {
     let shared = Shared::new();
     let collector = collector::spawn(shared.clone());
     let overlay = overlay::spawn(shared.clone());
-    let start_hidden = (tray_only || settings.start_minimized) && selftest_dir.is_none();
+    let start_hidden = (tray_only || autostart || settings.start_minimized) && selftest_dir.is_none();
 
     let app_shared = shared.clone();
     gpui_kit::application().with_assets(Assets).run(move |cx: &mut App| {

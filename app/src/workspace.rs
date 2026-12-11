@@ -41,6 +41,7 @@ fn smart_icon(s: Smart) -> &'static str {
         Smart::CompactBar => "gauge",
         Smart::Temperatures => "thermometer",
         Smart::Network => "network",
+        Smart::Battery => "zap",
     }
 }
 

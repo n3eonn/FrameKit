@@ -113,6 +113,14 @@ pub fn run(args: &[String]) {
             framekit_native::util::log(format!("uninstall: could not remove the elevated start task: {e}"));
         }
     }
+    // Start with Windows: the Run value (Windows would otherwise try to start a deleted program at
+    // every login) and the at-logon task.
+    if let Err(e) = framekit_native::autostart::set_run_value(false) {
+        framekit_native::util::log(format!("uninstall: could not remove the startup entry: {e}"));
+    }
+    if let Err(e) = framekit_native::autostart::delete_task() {
+        framekit_native::util::log(format!("uninstall: could not remove the at-logon task: {e}"));
+    }
     for folder in [&FOLDERID_Programs, &FOLDERID_Desktop] {
         if let Some(d) = known_folder(folder) {
             let _ = std::fs::remove_file(d.join(LINK_NAME));

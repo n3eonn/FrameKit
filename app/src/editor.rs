@@ -181,6 +181,8 @@ pub struct Editor {
     pub palette_sel: usize,
     pub palette_query: String,
     pub palette_scroll: ScrollHandle,
+    /// Whether FrameKit starts with Windows (read from the registry at start).
+    pub autostart: bool,
     pub clipboard: Vec<(std::collections::HashMap<NodeId, Node>, NodeId)>,
 
     // Canvas
@@ -279,6 +281,7 @@ impl Editor {
             palette_sel: 0,
             palette_query: String::new(),
             palette_scroll: ScrollHandle::new(),
+            autostart: framekit_native::autostart::enabled(),
             clipboard: Vec::new(),
             zoom: 0.5,
             pan: (40.0, 40.0),
@@ -946,6 +949,7 @@ impl Editor {
             cfg.hz = s.overlay_hz;
             cfg.hotkey = s.toggle_hotkey;
             cfg.record_hotkey = Some(s.record_hotkey);
+            cfg.scale = s.overlay_scale;
         }
         let mut c = self.shared.collector.write();
         c.interval_ms = s.sensor_interval_ms;
@@ -981,6 +985,21 @@ impl Editor {
             self.settings.window = Some(w);
             self.dirty_settings = true;
         }
+    }
+
+    pub fn set_autostart(&mut self, on: bool, cx: &mut Context<Self>) {
+        match framekit_native::autostart::set_enabled(on, self.settings.run_as_admin) {
+            Ok(note) => {
+                self.autostart = framekit_native::autostart::enabled();
+                match (on, note) {
+                    (true, Some(n)) => self.notify(n),
+                    (true, None) => self.notify("FrameKit will start with Windows, in the tray."),
+                    (false, _) => self.notify("FrameKit no longer starts with Windows."),
+                }
+            }
+            Err(e) => self.notify_error(format!("Could not change the Windows startup entry: {e}")),
+        }
+        cx.notify();
     }
 
     pub fn set_ui_scale(&mut self, s: f32, cx: &mut Context<Self>) {

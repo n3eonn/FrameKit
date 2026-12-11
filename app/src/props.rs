@@ -540,7 +540,7 @@ impl Editor {
                         div()
                             .text_size(sp(10.))
                             .text_color(p.dim)
-                            .child("The canvas is the game's client area in pixels. Anchors keep widgets in place at other resolutions."),
+                            .child("The canvas is the design resolution of the overlay. With Settings → Overlay → Size on Auto it is scaled in proportion to the game's resolution; anchors keep widgets in place at other aspect ratios."),
                     )
                     .child(
                         hstack()

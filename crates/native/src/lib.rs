@@ -10,6 +10,7 @@
 //! The GPUI editor talks to them only through [`Shared`].
 
 pub mod adl;
+pub mod autostart;
 pub mod collector;
 pub mod diag;
 pub mod dwrite;
@@ -53,7 +54,8 @@ pub struct OverlayConfig {
     pub hotkey: Hotkey,
     /// Starts/stops a benchmark recording (`None` = no hotkey).
     pub record_hotkey: Option<Hotkey>,
-    /// Pixel scale applied to the whole layout (1.0 = document pixels).
+    /// Overlay size: `framekit_core::profile::OVERLAY_AUTO` (0) follows the game resolution,
+    /// otherwise a multiplier of the document pixels.
     pub scale: f32,
 }
 
@@ -69,7 +71,7 @@ impl Default for OverlayConfig {
             hz: 30,
             hotkey: Hotkey { modifiers: 6, vk: 0x79 },
             record_hotkey: Some(Hotkey { modifiers: 6, vk: 0x7A }),
-            scale: 1.0,
+            scale: framekit_core::profile::OVERLAY_AUTO,
         }
     }
 }

@@ -84,10 +84,11 @@ pub enum Smart {
     CompactBar,
     Temperatures,
     Network,
+    Battery,
 }
 
 impl Smart {
-    pub const ALL: [Smart; 7] = [
+    pub const ALL: [Smart; 8] = [
         Smart::Gpu,
         Smart::Cpu,
         Smart::Frames,
@@ -95,6 +96,7 @@ impl Smart {
         Smart::CompactBar,
         Smart::Temperatures,
         Smart::Network,
+        Smart::Battery,
     ];
 
     pub fn label(self) -> &'static str {
@@ -106,6 +108,7 @@ impl Smart {
             Smart::CompactBar => "Compact performance bar",
             Smart::Temperatures => "Temperature card",
             Smart::Network => "Network card",
+            Smart::Battery => "Battery card (laptops)",
         }
     }
 }
@@ -560,6 +563,41 @@ pub fn insert_smart(doc: &mut Document, parent: Option<NodeId>, kind: Smart, x: 
             b.stat(r, "AVAILABLE", "ram.avail", vec![]);
             b.stat(r, "USAGE", "ram.pct", vec![]);
             b.stat(r, "VRAM", "gpu.vram.used", vec![]);
+            c
+        }
+        Smart::Battery => {
+            let c = b.card(parent, "Battery card", 268.0);
+            b.header(c, IconKind::Bolt, "BATTERY");
+            let main = b.row(c, "Charge", 6.0, Align::End);
+            b.value(main, "Charge", "battery.pct", 26.0, TEXT, 0.5);
+            b.text(main, "State", "{battery.state}", 12.0, 500, LABEL);
+            let (_, kind, mut frame, style) = primitive(Primitive::Progress);
+            frame.width = SizeMode::Fill;
+            let p = b.node(Some(c), "Charge bar", kind, frame, style);
+            if let Some(Widget::Progress { source, color, rules, .. }) = b.doc.node_mut(p).and_then(|n| n.widget_mut()) {
+                *source = ValueSource::metric("battery.pct");
+                *color = ACCENT;
+                // Low charge turns the bar amber, then red (the charge is the thing to watch).
+                *rules = vec![
+                    ColorRule {
+                        op: CompareOp::Le,
+                        value: 10.0,
+                        expr: None,
+                        color: HOT,
+                    },
+                    ColorRule {
+                        op: CompareOp::Le,
+                        value: 25.0,
+                        expr: None,
+                        color: WARN,
+                    },
+                ];
+            }
+            b.text(c, "Time left", "{battery.left} left  ·  {power.mode}", 11.0, 500, LABEL);
+            let r = b.row(c, "Stats", 8.0, Align::Start);
+            b.stat(r, "DRAIN", "battery.drain", vec![]);
+            b.stat(r, "CPU", "cpu.power", vec![]);
+            b.stat(r, "GPU", "gpu.power", vec![]);
             c
         }
         Smart::CompactBar => {

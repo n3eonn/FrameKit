@@ -183,6 +183,28 @@ impl WindowState {
     }
 }
 
+/// Overlay size choices in Settings; `OVERLAY_AUTO` follows the game's resolution.
+pub const OVERLAY_AUTO: f32 = 0.0;
+pub const OVERLAY_SCALES: [f32; 4] = [0.75, 1.0, 1.25, 1.5];
+
+/// The factor the overlay is drawn at. `setting` is `OVERLAY_AUTO` (0) or a fixed multiplier.
+/// Auto compares heights (not widths, so an ultrawide screen does not get an oversized overlay)
+/// and stays within 0.5 to 3. A fixed value is only limited to a sane range.
+pub fn overlay_scale(setting: f32, client_h: f32, doc_h: f32) -> f32 {
+    if setting.is_finite() && setting > 0.0 {
+        return setting.clamp(0.25, 4.0);
+    }
+    if client_h.is_finite() && doc_h.is_finite() && client_h > 0.0 && doc_h > 0.0 {
+        (client_h / doc_h).clamp(0.5, 3.0)
+    } else {
+        1.0
+    }
+}
+
+fn one() -> f32 {
+    1.0
+}
+
 /// UI scale choices offered in Settings (1.0 = 100 %).
 pub const UI_SCALES: [f32; 5] = [0.85, 1.0, 1.15, 1.3, 1.5];
 
@@ -205,6 +227,10 @@ pub struct Settings {
     pub editor_theme: EditorTheme,
     /// Scales the editor's controls and text (not the canvas or the overlay).
     pub ui_scale: f32,
+    /// Overlay size: `OVERLAY_AUTO` follows the game resolution. Settings files from before this
+    /// existed keep 100 % so their overlays do not change size.
+    #[serde(default = "one")]
+    pub overlay_scale: f32,
     pub window: Option<WindowState>,
     pub active_profile: Option<String>,
     pub default_profile: Option<String>,
@@ -253,6 +279,7 @@ impl Default for Settings {
             accent: ACCENT,
             editor_theme: EditorTheme::Dark,
             ui_scale: 1.0,
+            overlay_scale: OVERLAY_AUTO,
             window: None,
             active_profile: None,
             default_profile: None,
@@ -297,6 +324,9 @@ impl Settings {
             self.ui_scale = 1.0;
         }
         self.ui_scale = self.ui_scale.clamp(0.7, 2.0);
+        if !self.overlay_scale.is_finite() || self.overlay_scale < 0.0 {
+            self.overlay_scale = OVERLAY_AUTO;
+        }
         self.overlay_hz = self.overlay_hz.clamp(1, 144);
         self.sensor_interval_ms = self.sensor_interval_ms.clamp(100, 5000);
         if self.grid_size.is_nan() || self.grid_size < 1.0 {
@@ -460,6 +490,36 @@ mod tests {
         assert!(!on(100.0, 1050.0).is_reachable(&screens), "below the screen");
         assert!(!on(100.0, 100.0).is_reachable(&[]));
         assert!(!WindowState { w: 10.0, ..on(0.0, 0.0) }.is_reachable(&screens), "nonsense size");
+    }
+
+    #[test]
+    fn overlay_scale_follows_the_game_resolution() {
+        // Auto: the canvas is a design resolution.
+        assert_eq!(overlay_scale(OVERLAY_AUTO, 1080.0, 1080.0), 1.0);
+        assert_eq!(overlay_scale(OVERLAY_AUTO, 2160.0, 1080.0), 2.0);
+        assert!(
+            (overlay_scale(OVERLAY_AUTO, 1440.0, 1080.0) - 1.3333).abs() < 1e-3,
+            "ultrawide 3440x1440 uses the height"
+        );
+        assert_eq!(overlay_scale(OVERLAY_AUTO, 720.0, 1080.0), 0.6666667);
+        assert_eq!(overlay_scale(OVERLAY_AUTO, 100.0, 1080.0), 0.5, "tiny windows are limited");
+        assert_eq!(overlay_scale(OVERLAY_AUTO, 8000.0, 1080.0), 3.0);
+        // Bad input never produces NaN or a division by zero.
+        assert_eq!(overlay_scale(OVERLAY_AUTO, 1080.0, 0.0), 1.0);
+        assert_eq!(overlay_scale(OVERLAY_AUTO, f32::NAN, 1080.0), 1.0);
+        assert_eq!(overlay_scale(OVERLAY_AUTO, 0.0, 1080.0), 1.0);
+        // Fixed multipliers ignore the resolution.
+        assert_eq!(overlay_scale(1.5, 2160.0, 1080.0), 1.5);
+        assert_eq!(overlay_scale(f32::NAN, 1080.0, 1080.0), 1.0);
+    }
+
+    #[test]
+    fn old_settings_keep_their_overlay_size() {
+        let old: Settings = serde_json::from_str(r##"{"accent":"#4ADE80FF"}"##).unwrap();
+        assert_eq!(old.overlay_scale, 1.0, "an existing install must not resize its overlay");
+        assert_eq!(Settings::default().overlay_scale, OVERLAY_AUTO, "fresh installs follow the resolution");
+        let s: Settings = serde_json::from_str(r##"{"overlay_scale":0.0}"##).unwrap();
+        assert_eq!(s.overlay_scale, OVERLAY_AUTO);
     }
 
     #[test]
