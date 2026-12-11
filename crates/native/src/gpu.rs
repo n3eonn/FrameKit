@@ -50,6 +50,12 @@ pub struct Adapter {
     pub dedicated: u64,
     pub nvml_index: Option<u32>,
     pub luid_raw: LUID,
+    /// PnP device instance (for the device power state), from the kernel.
+    pub pnp: Option<String>,
+    /// Powers off when idle (hybrid-laptop dGPU): never polled through the driver while off.
+    pub sleeps: bool,
+    /// A paravirtualized GPU (Hyper-V GPU-P, WSL-style guests): vendor libraries do not work.
+    pub paravirtual: bool,
 }
 
 pub fn enumerate_adapters() -> Vec<Adapter> {
@@ -76,6 +82,9 @@ pub fn enumerate_adapters() -> Vec<Adapter> {
             dedicated: d.DedicatedVideoMemory as u64,
             nvml_index: None,
             luid_raw: d.AdapterLuid,
+            pnp: None,
+            sleeps: false,
+            paravirtual: false,
         });
     }
     out
@@ -90,23 +99,75 @@ fn preferred_adapter(adapters: &[Adapter]) -> usize {
         .unwrap_or(0)
 }
 
-/// Loads NVML from the default search path (System32 with DCH drivers), then from the
-/// older NVSMI folder.
+/// Loads NVML by absolute path: System32 (DCH drivers), then the NVSMI folder of older
+/// "standard" and OEM laptop drivers, which is not on PATH. The bare-name search comes
+/// last; an absolute path avoids picking up a stray `nvml.dll` from the working directory.
 fn init_nvml() -> Result<Nvml, String> {
-    let first = match Nvml::init() {
-        Ok(n) => return Ok(n),
-        Err(e) => e.to_string(),
-    };
+    let sys = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
     let pf = std::env::var_os("ProgramW6432")
         .or_else(|| std::env::var_os("ProgramFiles"))
         .unwrap_or_else(|| "C:\\Program Files".into());
-    let alt = std::path::Path::new(&pf).join("NVIDIA Corporation\\NVSMI\\nvml.dll");
-    if alt.is_file() {
-        if let Ok(n) = Nvml::builder().lib_path(alt.as_os_str()).init() {
-            return Ok(n);
+    let candidates = [
+        std::path::Path::new(&sys).join("System32\\nvml.dll"),
+        std::path::Path::new(&pf).join("NVIDIA Corporation\\NVSMI\\nvml.dll"),
+    ];
+    let mut first = None;
+    for path in candidates.iter().filter(|p| p.is_file()) {
+        match Nvml::builder().lib_path(path.as_os_str()).init() {
+            Ok(n) => return Ok(n),
+            Err(e) => {
+                first.get_or_insert_with(|| format!("{}: {e}", path.display()));
+            }
         }
     }
-    Err(first)
+    match Nvml::init() {
+        Ok(n) => Ok(n),
+        Err(e) => Err(first.unwrap_or_else(|| e.to_string())),
+    }
+}
+
+/// Whether a GPU in device power state `state` (1 = D0) counts as powered off.
+pub fn is_off(state: Option<u32>) -> bool {
+    state.is_some_and(|s| s > 1)
+}
+
+/// The adapter (by LUID) a process renders on: the one with the most engine utilization
+/// over that process's `GPU Engine` instances, if any is above 0.5 %.
+pub fn busiest_luid_for_pid(instances: &[(String, f64)], pid: u32) -> Option<&str> {
+    if pid == 0 {
+        return None;
+    }
+    let prefix = format!("pid_{pid}_");
+    let mut sums: Vec<(&str, f64)> = Vec::new();
+    for (inst, v) in instances.iter().filter(|(i, _)| i.starts_with(&prefix)) {
+        let Some(l) = luid_of(inst) else { continue };
+        match sums.iter_mut().find(|(x, _)| *x == l) {
+            Some(e) => e.1 += v,
+            None => sums.push((l, *v)),
+        }
+    }
+    sums.into_iter().filter(|(_, v)| *v > 0.5).max_by(|a, b| a.1.total_cmp(&b.1)).map(|(l, _)| l)
+}
+
+/// One NVML reading. A reading the GPU answers with NotSupported (fan on laptops, power on
+/// some mobile parts) is remembered and not asked again.
+fn nv<T>(
+    unsupported: &mut std::collections::HashSet<(usize, &'static str)>,
+    adapter: usize,
+    field: &'static str,
+    f: impl FnOnce() -> Result<T, nvml_wrapper::error::NvmlError>,
+) -> Option<T> {
+    if unsupported.contains(&(adapter, field)) {
+        return None;
+    }
+    match f() {
+        Ok(v) => Some(v),
+        Err(nvml_wrapper::error::NvmlError::NotSupported | nvml_wrapper::error::NvmlError::FailedToLoadSymbol(_)) => {
+            unsupported.insert((adapter, field));
+            None
+        }
+        Err(_) => None,
+    }
 }
 
 fn luid_of(instance: &str) -> Option<&str> {
@@ -133,43 +194,77 @@ pub struct GpuCollector {
     per_engine: HashMap<(String, String), f64>,
     /// Kernel adapter handles, one per adapter (`None` where it could not be opened).
     kmt: Vec<Option<KmtAdapter>>,
+    /// NVML not loaded yet because the NVIDIA GPU was powered off (loading it would wake it).
+    nvml_deferred: bool,
+    /// NVML readings that returned NotSupported, per adapter; not asked again.
+    unsupported: std::collections::HashSet<(usize, &'static str)>,
+    /// Device power state per adapter this tick (1 = D0); `None` = unknown.
+    pub power_state: Vec<Option<u32>>,
+    /// The process whose GPU `game_adapter` tracks (the overlay target).
+    pub target_pid: u32,
+    /// The adapter the target renders on, from per-process engine counters.
+    pub game_adapter: Option<usize>,
+}
+
+/// Matches NVML devices to DXGI adapters by name, or by memory size when there is one.
+fn attach_nvml(n: &Nvml, adapters: &mut [Adapter]) {
+    let count = n.device_count().unwrap_or(0);
+    let mut used = Vec::new();
+    for a in adapters.iter_mut().filter(|a| a.vendor == Vendor::Nvidia && !a.paravirtual) {
+        for i in 0..count {
+            if used.contains(&i) {
+                continue;
+            }
+            let Ok(d) = n.device_by_index(i) else { continue };
+            let name = d.name().unwrap_or_default();
+            let total = d.memory_info().map(|m| m.total).unwrap_or(0);
+            let same_name = !name.is_empty() && (a.name.contains(&name) || name.contains(&a.name));
+            let same_mem = total > 0 && a.dedicated > 0 && total.abs_diff(a.dedicated) < 512 * 1024 * 1024;
+            if same_name || (count == 1 && same_mem) {
+                a.nvml_index = Some(i);
+                used.push(i);
+                break;
+            }
+        }
+    }
 }
 
 impl GpuCollector {
     pub fn new() -> Self {
         let mut adapters = enumerate_adapters();
-        let (nvml, nvml_error) = match init_nvml() {
-            Ok(n) => (Some(n), None),
-            Err(e) => (None, Some(e)),
-        };
-        if let Some(n) = &nvml {
-            let count = n.device_count().unwrap_or(0);
-            let mut used = Vec::new();
-            for a in adapters.iter_mut().filter(|a| a.vendor == Vendor::Nvidia) {
-                for i in 0..count {
-                    if used.contains(&i) {
-                        continue;
-                    }
-                    let Ok(d) = n.device_by_index(i) else { continue };
-                    let name = d.name().unwrap_or_default();
-                    let total = d.memory_info().map(|m| m.total).unwrap_or(0);
-                    let same_name = !name.is_empty() && (a.name.contains(&name) || name.contains(&a.name));
-                    let same_mem = total > 0 && a.dedicated > 0 && total.abs_diff(a.dedicated) < 512 * 1024 * 1024;
-                    if same_name || (count == 1 && same_mem) {
-                        a.nvml_index = Some(i);
-                        used.push(i);
-                        break;
-                    }
-                }
-            }
-        }
         let kmt: Vec<Option<KmtAdapter>> = adapters.iter().map(|a| KmtAdapter::open(a.luid_raw)).collect();
         for (a, k) in adapters.iter_mut().zip(&kmt) {
+            let Some(k) = k else { continue };
             if a.dedicated == 0 {
-                if let Some(b) = k.as_ref().and_then(KmtAdapter::dedicated_bytes) {
+                if let Some(b) = k.dedicated_bytes() {
                     a.dedicated = b;
                 }
             }
+            let flags = k.adapter_type();
+            a.sleeps = crate::kmt::sleeps_when_idle(flags);
+            a.paravirtual = flags & crate::kmt::adapter_flags::PARAVIRTUALIZED != 0;
+            a.pnp = k.pnp_instance();
+        }
+        let power_state: Vec<Option<u32>> = adapters.iter().map(|a| a.pnp.as_deref().and_then(crate::kmt::device_power_state)).collect();
+        // Loading NVML opens every NVIDIA GPU; on a hybrid laptop with the dGPU powered off
+        // that would wake it. Wait until it is on (see `sample`).
+        let nvidia_asleep = adapters
+            .iter()
+            .zip(&power_state)
+            .any(|(a, s)| a.vendor == Vendor::Nvidia && a.sleeps && is_off(*s));
+        let has_nvidia = adapters.iter().any(|a| a.vendor == Vendor::Nvidia && !a.paravirtual);
+        let (nvml, nvml_error, nvml_deferred) = if !has_nvidia {
+            (None, Some("No NVIDIA GPU".to_string()), false)
+        } else if nvidia_asleep {
+            (None, Some("Waiting for the NVIDIA GPU to power on".to_string()), true)
+        } else {
+            match init_nvml() {
+                Ok(n) => (Some(n), None, false),
+                Err(e) => (None, Some(e), false),
+            }
+        };
+        if let Some(n) = &nvml {
+            attach_nvml(n, &mut adapters);
         }
         let mut query = Query::new();
         let (engine, dedicated) = match query.as_mut() {
@@ -192,6 +287,11 @@ impl GpuCollector {
             scratch: Vec::new(),
             per_engine: HashMap::new(),
             kmt,
+            nvml_deferred,
+            unsupported: Default::default(),
+            power_state,
+            target_pid: 0,
+            game_adapter: None,
         }
     }
 
@@ -218,7 +318,8 @@ impl GpuCollector {
             let nv = a.nvml_index.is_some();
             // Sampled now (the catalog is rebuilt every few seconds), so a GPU that woke up
             // since start is described correctly.
-            let seen = self.kmt_sample(a.index);
+            let off = a.sleeps && is_off(self.power_state[a.index]);
+            let seen = if off { KmtSample::default() } else { self.kmt_sample(a.index) };
             // `kmt`: whether the kernel perf data reported this reading for the adapter.
             let nv_or = |id: &str, label: &str, unit: Unit, other: Availability, kmt: bool| {
                 let source = if nv {
@@ -242,6 +343,17 @@ impl GpuCollector {
                 SensorInfo::new(format!("{p}.name"), "GPU model", Category::Gpu, "DXGI", Unit::None)
                     .device(dev.clone())
                     .text(),
+            );
+            out.push(
+                SensorInfo::new(
+                    format!("{p}.state"),
+                    "Power state (on / off)",
+                    Category::Gpu,
+                    "PnP device power data",
+                    Unit::None,
+                )
+                .device(dev.clone())
+                .text(),
             );
             out.push(
                 SensorInfo::new(
@@ -302,6 +414,28 @@ impl GpuCollector {
     }
 
     pub fn sample(&mut self, tel: &mut Telemetry) {
+        // Device power state first: it is read from the PnP cache and never wakes a GPU.
+        for (i, a) in self.adapters.iter().enumerate() {
+            self.power_state[i] = a.pnp.as_deref().and_then(crate::kmt::device_power_state);
+        }
+        if self.nvml_deferred {
+            let still_off = self
+                .adapters
+                .iter()
+                .zip(&self.power_state)
+                .any(|(a, s)| a.vendor == Vendor::Nvidia && a.sleeps && is_off(*s));
+            if !still_off {
+                self.nvml_deferred = false;
+                match init_nvml() {
+                    Ok(n) => {
+                        attach_nvml(&n, &mut self.adapters);
+                        self.nvml = Some(n);
+                        self.nvml_error = None;
+                    }
+                    Err(e) => self.nvml_error = Some(e),
+                }
+            }
+        }
         // WDDM counters (all vendors).
         let mut wddm_util: HashMap<&str, f64> = HashMap::new();
         let mut wddm_mem: HashMap<String, f64> = HashMap::new();
@@ -314,6 +448,12 @@ impl GpuCollector {
                         if let (Some(l), Some(e)) = (luid_of(inst), engine_of(inst)) {
                             *self.per_engine.entry((l.to_string(), e.to_string())).or_insert(0.0) += *v;
                         }
+                    }
+                    // Which GPU the overlay target renders on (sticky while it is idle).
+                    if let Some(l) = busiest_luid_for_pid(&self.scratch, self.target_pid) {
+                        self.game_adapter = self.adapters.iter().position(|a| a.luid == l);
+                    } else if self.target_pid == 0 {
+                        self.game_adapter = None;
                     }
                 }
             }
@@ -337,35 +477,59 @@ impl GpuCollector {
             let mut vram_used = wddm_mem.get(&a.luid).copied();
             let mut vram_total = (a.dedicated > 0).then_some(a.dedicated as f64);
             let mut util = wddm_util.get(a.luid.as_str()).map(|u| u.min(100.0));
+            let set = |tel: &mut Telemetry, id: &str, v: Option<f64>, u: Unit| match v {
+                Some(v) => tel.set(&format!("{p}.{id}"), v, u),
+                None => tel.remove(&format!("{p}.{id}")),
+            };
+            // A powered-off hybrid dGPU: no driver queries (they would wake it). Utilization
+            // and memory come from the kernel scheduler counters, which are safe.
+            let off = a.sleeps && is_off(self.power_state[a.index]);
+            tel.set_text(&format!("{p}.state"), if off { "off" } else { "on" });
+            if off {
+                for id in ["temp", "clock", "memclock", "power", "power.pct", "fan", "fan.rpm"] {
+                    set(tel, id, None, Unit::None);
+                }
+                set(tel, "util", Some(0.0), Unit::Percent);
+                set(tel, "vram.used", vram_used, Unit::Bytes);
+                set(tel, "vram.total", vram_total, Unit::Bytes);
+                continue;
+            }
             if let (Some(n), Some(i)) = (self.nvml.as_ref(), a.nvml_index) {
                 if let Ok(d) = n.device_by_index(i) {
-                    if let Ok(u) = d.utilization_rates() {
+                    let un = &mut self.unsupported;
+                    let k = a.index;
+                    if let Some(u) = nv(un, k, "util", || d.utilization_rates()) {
                         util = Some(u.gpu as f64);
                     }
-                    let set = |tel: &mut Telemetry, id: &str, v: Option<f64>, u: Unit| match v {
-                        Some(v) => tel.set(&format!("{p}.{id}"), v, u),
-                        None => tel.remove(&format!("{p}.{id}")),
-                    };
-                    set(tel, "temp", d.temperature(TemperatureSensor::Gpu).ok().map(|v| v as f64), Unit::Celsius);
-                    set(tel, "clock", d.clock_info(Clock::Graphics).ok().map(|v| v as f64), Unit::MHz);
-                    set(tel, "memclock", d.clock_info(Clock::Memory).ok().map(|v| v as f64), Unit::MHz);
-                    let power_mw = d.power_usage().ok();
+                    set(
+                        tel,
+                        "temp",
+                        nv(un, k, "temp", || d.temperature(TemperatureSensor::Gpu)).map(|v| v as f64),
+                        Unit::Celsius,
+                    );
+                    set(tel, "clock", nv(un, k, "clock", || d.clock_info(Clock::Graphics)).map(|v| v as f64), Unit::MHz);
+                    set(
+                        tel,
+                        "memclock",
+                        nv(un, k, "memclock", || d.clock_info(Clock::Memory)).map(|v| v as f64),
+                        Unit::MHz,
+                    );
+                    let power_mw = nv(un, k, "power", || d.power_usage());
+                    let limit_mw = nv(un, k, "limit", || d.enforced_power_limit()).filter(|l| *l > 0);
+                    // Suspended laptop GPUs have reported absurd draws (hundreds of watts).
+                    let power_mw = power_mw.filter(|p| limit_mw.is_none_or(|l| (*p as f64) < l as f64 * 1.5));
                     set(tel, "power", power_mw.map(|mw| mw as f64 / 1000.0), Unit::Watts);
-                    let limit_mw = d.enforced_power_limit().ok().filter(|l| *l > 0);
                     let pct = power_mw.zip(limit_mw).map(|(p, l)| p as f64 / l as f64 * 100.0);
                     set(tel, "power.pct", pct, Unit::Percent);
-                    set(tel, "fan", d.fan_speed(0).ok().map(|v| v as f64), Unit::Percent);
-                    set(tel, "fan.rpm", d.fan_speed_rpm(0).ok().map(|v| v as f64), Unit::Rpm);
-                    if let Ok(m) = d.memory_info() {
+                    // Laptop GPUs have no NVML fan (the embedded controller drives the fans).
+                    set(tel, "fan", nv(un, k, "fan", || d.fan_speed(0)).map(|v| v as f64), Unit::Percent);
+                    set(tel, "fan.rpm", nv(un, k, "fan.rpm", || d.fan_speed_rpm(0)).map(|v| v as f64), Unit::Rpm);
+                    if let Some(m) = nv(un, k, "memory", || d.memory_info()) {
                         vram_used = Some(m.used as f64);
                         vram_total = Some(m.total as f64);
                     }
                 }
             }
-            let set = |tel: &mut Telemetry, id: &str, v: Option<f64>, u: Unit| match v {
-                Some(v) => tel.set(&format!("{p}.{id}"), v, u),
-                None => tel.remove(&format!("{p}.{id}")),
-            };
             if a.nvml_index.is_none() {
                 // Kernel perf data for everything NVML does not cover. Provider readings
                 // (HWiNFO/LHM) are applied after this in the collector and take precedence.
@@ -410,6 +574,9 @@ mod tests {
             dedicated: dedicated_mb << 20,
             nvml_index: nvml,
             luid_raw: LUID::default(),
+            pnp: None,
+            sleeps: false,
+            paravirtual: false,
         }
     }
 
@@ -436,5 +603,20 @@ mod tests {
         assert_eq!(luid_of(i), Some("0x00000000_0x0000D1C2"));
         assert_eq!(engine_of(i), Some("3"));
         assert_eq!(luid_of("luid_0x00000000_0x0000D1C2_phys_0"), Some("0x00000000_0x0000D1C2"));
+    }
+
+    #[test]
+    fn finds_the_gpu_a_process_renders_on() {
+        let i = |pid: u32, luid: &str, eng: u32, v: f64| (format!("pid_{pid}_luid_{luid}_phys_0_eng_{eng}_engtype_3D"), v);
+        let igpu = "0x00000000_0x0000AAAA";
+        let dgpu = "0x00000000_0x0000BBBB";
+        let rows = vec![i(10, igpu, 0, 3.0), i(10, dgpu, 0, 40.0), i(10, dgpu, 1, 5.0), i(20, igpu, 0, 90.0)];
+        assert_eq!(busiest_luid_for_pid(&rows, 10), Some(dgpu));
+        assert_eq!(busiest_luid_for_pid(&rows, 20), Some(igpu));
+        assert_eq!(busiest_luid_for_pid(&rows, 30), None);
+        assert_eq!(busiest_luid_for_pid(&rows, 0), None);
+        // pid 1 must not match pid 10.
+        assert_eq!(busiest_luid_for_pid(&rows, 1), None);
+        assert!(is_off(Some(4)) && !is_off(Some(1)) && !is_off(None));
     }
 }

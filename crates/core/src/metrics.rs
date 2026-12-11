@@ -390,6 +390,7 @@ pub const CATALOG: &[CatalogEntry] = &[
     m("frametime.avg", "Average frametime", Category::Frames, Unit::Ms),
     m("frame.pacing", "Frame pacing (jitter)", Category::Frames, Unit::Ms),
     t("gpu.name", "GPU model", Category::Gpu),
+    t("gpu.state", "GPU power state (on / off)", Category::Gpu),
     m("gpu.util", "GPU utilization", Category::Gpu, Unit::Percent),
     m("gpu.temp", "GPU temperature", Category::Gpu, Unit::Celsius),
     m("gpu.hotspot", "GPU hotspot temperature", Category::Gpu, Unit::Celsius),
@@ -423,6 +424,13 @@ pub const CATALOG: &[CatalogEntry] = &[
     t("sys.time", "System time", Category::System),
     t("sys.session", "Session duration", Category::System),
     m("sys.session.secs", "Session seconds", Category::System, Unit::Seconds),
+    m("battery.pct", "Battery charge", Category::System, Unit::Percent),
+    m("battery.drain", "Battery discharge power", Category::System, Unit::Watts),
+    m("battery.rate", "Battery charge rate", Category::System, Unit::Watts),
+    m("battery.time", "Battery time remaining", Category::System, Unit::Seconds),
+    t("battery.left", "Battery time left", Category::System),
+    t("battery.state", "Battery state", Category::System),
+    t("power.mode", "Windows power mode", Category::System),
 ];
 
 pub fn catalog_entry(id: &str) -> Option<&'static CatalogEntry> {

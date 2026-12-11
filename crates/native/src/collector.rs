@@ -59,6 +59,8 @@ struct State {
     pawn_status: Result<(), String>,
     pawn_retry: f64,
     lhm: Lhm,
+    emi: crate::emi::EnergyMeter,
+    power: crate::power::PowerCollector,
     etw: Option<FrameCapture>,
     etw_state: EtwState,
     etw_retry: f64,
@@ -109,6 +111,8 @@ fn run(shared: Arc<Shared>) {
         pawn_status: Err("Starting".into()),
         pawn_retry: f64::NEG_INFINITY,
         lhm: Lhm::new(),
+        emi: crate::emi::EnergyMeter::new(),
+        power: crate::power::PowerCollector::new(),
         etw,
         etw_state,
         etw_retry: t0 + 30.0,
@@ -317,8 +321,10 @@ fn frame_sensors(s: &State, out: &mut Vec<SensorInfo>) {
 }
 
 fn sample(shared: &Shared, s: &mut State, t: f64, cfg: &crate::CollectorConfig) {
+    s.gpu.target_pid = shared.status.read().target_pid;
     s.gpu.sample(&mut s.work);
     s.system.sample(&mut s.work, t);
+    s.power.sample(&mut s.work);
     s.readings.clear();
     // Built-in CPU temperature/power via PawnIO (retried, e.g. after the driver was installed).
     if s.pawn.is_none() && t >= s.pawn_retry {
@@ -349,6 +355,10 @@ fn sample(shared: &Shared, s: &mut State, t: f64, cfg: &crate::CollectorConfig) 
     if cfg.enable_lhm {
         s.lhm.poll(t, &mut s.readings);
     }
+    // Windows energy meter: CPU power without a driver. Pushed last, so PawnIO and the
+    // external providers win the label match in `providers::pick`.
+    let cpu_dev = s.work.texts.get("cpu.name").cloned().unwrap_or_else(|| "CPU".into());
+    s.emi.poll(&cpu_dev, &mut s.readings);
     // Provider readings are addressable directly...
     s.work.values.retain(|k, _| !k.starts_with("hw."));
     for r in &s.readings {
@@ -445,7 +455,12 @@ fn sample(shared: &Shared, s: &mut State, t: f64, cfg: &crate::CollectorConfig) 
     // `gpu.*` aliases the selected adapter.
     s.work.values.retain(|k, _| !k.starts_with("gpu."));
     s.work.texts.retain(|k, _| !k.starts_with("gpu."));
-    let sel = cfg.selected_gpu.filter(|i| *i < s.gpu.adapters.len()).unwrap_or_else(|| s.gpu.preferred());
+    // An explicit choice wins; otherwise the GPU the game renders on, then the likely one.
+    let sel = cfg
+        .selected_gpu
+        .filter(|i| *i < s.gpu.adapters.len())
+        .or(s.gpu.game_adapter)
+        .unwrap_or_else(|| s.gpu.preferred());
     let pre = format!("gpu{sel}.");
     let aliased: Vec<(String, f64)> = s
         .work
@@ -457,8 +472,10 @@ fn sample(shared: &Shared, s: &mut State, t: f64, cfg: &crate::CollectorConfig) 
         let u = s.work.units.get(&format!("{pre}{}", &k[4..])).copied().unwrap_or_default();
         s.work.set(&k, v, u);
     }
-    if let Some(n) = s.work.texts.get(&format!("{pre}name")).cloned() {
-        s.work.set_text("gpu.name", &n);
+    for key in ["name", "state"] {
+        if let Some(n) = s.work.texts.get(&format!("{pre}{key}")).cloned() {
+            s.work.set_text(&format!("gpu.{key}"), &n);
+        }
     }
     // Session, own overhead.
     let session = t - s.session_start;
@@ -484,6 +501,7 @@ fn sample(shared: &Shared, s: &mut State, t: f64, cfg: &crate::CollectorConfig) 
         frame_sensors(s, &mut sensors);
         s.gpu.describe(&mut sensors);
         s.system.describe(&mut sensors);
+        s.power.describe(&mut sensors);
         for r in &s.readings {
             sensors.push(providers::sensor_info(r));
         }

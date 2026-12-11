@@ -220,9 +220,6 @@ impl Drop for PciLock {
 
 // AMD Zen (families 17h–1Ah).
 const F17H_M01H_THM_TCON_CUR_TMP: u32 = 0x0005_9800;
-const F17H_M70H_CCD1_TEMP: u32 = 0x0005_9954;
-const F17H_M61H_CCD1_TEMP: u32 = 0x0005_9B08;
-const F1AH_M00H_CCD1_TEMP: u32 = 0x0005_99F0;
 const F17H_CCD_TEMP_VALID: u32 = 0x800;
 const F17H_TEMP_RANGE_SEL_MASK: u32 = 0x80000;
 const F17H_TEMP_TJ_SEL_MASK: u32 = 0x30000;
@@ -268,11 +265,35 @@ pub fn zen_tctl_offset(cpu_name: &str) -> f64 {
     }
 }
 
-/// Converts a CCD temperature register to °C, `None` when the CCD is absent.
-pub fn zen_ccd(raw: u32, turin: bool) -> Option<f64> {
-    let present = if turin { raw & F17H_CCD_TEMP_VALID != 0 } else { raw & 0xFFF > 0 };
-    let t = (raw & 0xFFF) as f64 * 0.125 - 305.0;
-    (present && t < 125.0).then_some(t)
+/// The first CCD temperature register and the number of CCD slots for a Zen CPU, keyed on
+/// family *and* model exactly like Linux `k10temp_probe` (the same model number means
+/// different parts in different families, e.g. 19h/44h Rembrandt vs 1Ah/44h Granite Ridge).
+/// `None` for parts without CCD registers (e.g. Strix Point, Krackan, Strix Halo): those
+/// still report Tctl.
+pub fn zen_ccd_layout(family: u32, model: u32) -> Option<(u32, usize)> {
+    let (offset, n) = match (family, model) {
+        (0x17, 0x01 | 0x08 | 0x11 | 0x18) => (0x154, 4),
+        (0x17, 0x31 | 0x47 | 0x60 | 0x68 | 0x71) => (0x154, 8),
+        (0x17, 0xA0..=0xAF) => (0x300, 8),
+        (0x19, 0x00..=0x01 | 0x08 | 0x21 | 0x50..=0x5F) => (0x154, 8),
+        (0x19, 0x40..=0x4F) => (0x300, 8),
+        (0x19, 0x60..=0x7F) => (0x308, 8),
+        (0x19, 0x10..=0x1F | 0xA0..=0xAF) => (0x300, 12),
+        (0x1A, 0x00..=0x1F) => (0x1F0, 16),
+        (0x1A, 0x40..=0x4F) => (0x308, 8),
+        _ => return None,
+    };
+    Some((F17H_M01H_THM_TCON_CUR_TMP + offset, n))
+}
+
+/// Converts a CCD temperature register to °C (k10temp: bits 10:0 in 0.125 °C steps minus
+/// 49 °C), `None` when the CCD is absent (valid bit 11 clear, or an all-ones read).
+pub fn zen_ccd(raw: u32) -> Option<f64> {
+    if raw == u32::MAX || raw & F17H_CCD_TEMP_VALID == 0 {
+        return None;
+    }
+    let t = (raw & 0x7FF) as f64 * 0.125 - 49.0;
+    (t > -40.0 && t < 125.0).then_some(t)
 }
 
 pub struct CpuSensors {
@@ -282,7 +303,7 @@ pub struct CpuSensors {
     energy_unit: f64,
     last_energy: Option<(f64, u32)>,
     tjmax: f64,
-    ccd: Option<(u32, usize, bool)>,
+    ccd: Option<(u32, usize)>,
 }
 
 impl CpuSensors {
@@ -313,16 +334,7 @@ impl CpuSensors {
             Vendor::Amd { family, model } => {
                 let pu = s.io.read_msr(AMD_MSR_PWR_UNIT)? as u32;
                 s.energy_unit = 0.5f64.powi(((pu >> 8) & 0x1F) as i32);
-                let turin = family == 0x1A && model <= 0x2F;
-                s.ccd = if turin {
-                    Some((F1AH_M00H_CCD1_TEMP, 16, true))
-                } else if matches!(model, 0x61 | 0x44) {
-                    Some((F17H_M61H_CCD1_TEMP, 8, false))
-                } else if matches!(model, 0x31 | 0x71 | 0x21) {
-                    Some((F17H_M70H_CCD1_TEMP, 8, false))
-                } else {
-                    None
-                };
+                s.ccd = zen_ccd_layout(family, model);
             }
             Vendor::Intel => {
                 // The package temperature is required; RAPL energy (power) is optional.
@@ -368,11 +380,11 @@ impl CpuSensors {
                     } else {
                         push("Core (Tctl/Tdie)", "tctl", Kind::Temp, Unit::Celsius, t);
                     }
-                    if let Some((base, n, turin)) = self.ccd {
+                    if let Some((base, n)) = self.ccd {
                         let mut temps = Vec::new();
                         for i in 0..n {
                             if let Ok(raw) = self.io.read_smn(base + i as u32 * 4) {
-                                if let Some(c) = zen_ccd(raw, turin) {
+                                if let Some(c) = zen_ccd(raw) {
                                     push(&format!("CCD{} (Tdie)", i + 1), &format!("ccd{}", i + 1), Kind::Temp, Unit::Celsius, c);
                                     temps.push(c);
                                 }
@@ -568,11 +580,21 @@ mod tests {
         // Range-select set: reported value minus 49.
         assert_eq!(zen_tctl((560 << 21) | F17H_TEMP_RANGE_SEL_MASK), 21.0);
         assert_eq!(zen_tctl((560 << 21) | F17H_TEMP_TJ_SEL_MASK), 21.0);
-        // CCD: raw*0.125 - 305 -> 60 °C = 2920.
-        assert_eq!(zen_ccd(2920, false), Some(60.0));
-        assert_eq!(zen_ccd(0, false), None);
-        assert_eq!(zen_ccd(0x368, true), None, "Turin needs the valid bit (bit 11)");
-        assert_eq!(zen_ccd(2920, true), Some(60.0)); // 0xB68: valid bit set, same as k10temp (raw & 0x7FF) * 0.125 - 49
+        // CCD: valid bit 11 plus (raw & 0x7FF) * 0.125 - 49 -> 60 °C = 0x800 | 872.
+        assert_eq!(zen_ccd(0x800 | 872), Some(60.0));
+        assert_eq!(zen_ccd(872), None, "valid bit (bit 11) required");
+        assert_eq!(zen_ccd(u32::MAX), None);
+        assert_eq!(zen_ccd(0), None);
+        // Same model number, different family, different registers.
+        assert_eq!(zen_ccd_layout(0x19, 0x44), Some((0x59B00, 8)), "Rembrandt");
+        assert_eq!(zen_ccd_layout(0x1A, 0x44), Some((0x59B08, 8)), "Granite Ridge");
+        assert_eq!(zen_ccd_layout(0x19, 0x61), Some((0x59B08, 8)), "Raphael");
+        assert_eq!(zen_ccd_layout(0x19, 0x74), Some((0x59B08, 8)), "Phoenix");
+        assert_eq!(zen_ccd_layout(0x17, 0x60), Some((0x59954, 8)), "Renoir");
+        assert_eq!(zen_ccd_layout(0x19, 0x50), Some((0x59954, 8)), "Cezanne");
+        assert_eq!(zen_ccd_layout(0x1A, 0x02), Some((0x599F0, 16)), "Turin");
+        assert_eq!(zen_ccd_layout(0x1A, 0x24), None, "Strix Point: Tctl only");
+        assert_eq!(zen_ccd_layout(0x1A, 0x70), None, "Strix Halo: Tctl only");
         assert_eq!(zen_tctl_offset("AMD Ryzen 7 1700X Eight-Core Processor"), -20.0);
         assert_eq!(zen_tctl_offset("AMD Ryzen 7 9800X3D 8-Core Processor"), 0.0);
     }
