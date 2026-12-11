@@ -478,6 +478,7 @@ pub const CPU_TEMP: &[&str] = &[
     "CPU Die (average)",
     "Core Max",
     "CPU",
+    "CPU (laptop sensor)",
 ];
 pub const CPU_POWER: &[&str] = &["CPU Package Power", "Package", "CPU PPT", "CPU Package"];
 

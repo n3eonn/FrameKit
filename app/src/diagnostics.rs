@@ -48,6 +48,8 @@ pub struct Facts {
     pub pawnio: Option<Result<(), String>>,
     pub hwinfo: Option<Availability>,
     pub lhm: Option<Availability>,
+    /// Laptop firmware sensors: maker and model, status.
+    pub laptop: Option<(String, Availability)>,
     /// Every sensor and whether it currently has a value.
     pub sensors: Vec<(SensorInfo, bool)>,
     /// The adapter behind the `gpu.*` aliases.
@@ -155,6 +157,7 @@ pub fn gather(cs: &CollectorStatus, st: &OverlayStatus, tel: &Telemetry, setting
         pawnio: cs.pawnio.clone(),
         hwinfo: cs.hwinfo.clone(),
         lhm: cs.lhm.clone(),
+        laptop: cs.laptop.clone(),
         sensors: tel
             .sensors
             .iter()
@@ -251,6 +254,7 @@ fn cleaned(f: &Facts) -> Facts {
     f.pawnio = f.pawnio.map(|r| r.map_err(|e| sanitize(&e)));
     f.hwinfo = f.hwinfo.as_ref().map(clean_availability);
     f.lhm = f.lhm.as_ref().map(clean_availability);
+    f.laptop = f.laptop.map(|(m, a)| (m, clean_availability(&a)));
     for (s, _) in &mut f.sensors {
         s.availability = clean_availability(&s.availability);
         s.device = s.device.as_deref().map(sanitize);
@@ -323,6 +327,9 @@ pub fn render(f: &Facts) -> Report {
     );
     row("HWiNFO", &availability(&f.hwinfo));
     row("LibreHardwareMonitor", &availability(&f.lhm));
+    if let Some((model, a)) = &f.laptop {
+        row("Laptop sensors", &format!("{model} · {}", availability(&Some(a.clone()))));
+    }
     row("Not working", &not_working);
 
     let live = f.sensors.iter().filter(|s| s.1).count();

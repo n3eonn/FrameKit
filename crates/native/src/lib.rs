@@ -17,6 +17,7 @@ pub mod emi;
 pub mod etw;
 pub mod gpu;
 pub mod kmt;
+pub mod oem;
 pub mod overlay;
 pub mod pawnio;
 pub mod pdh;
@@ -26,6 +27,7 @@ pub mod providers;
 pub mod system;
 pub mod targets;
 pub mod util;
+pub mod wmi;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -136,6 +138,9 @@ pub struct CollectorStatus {
     pub lhm: Option<Availability>,
     /// `Ok(())` when PawnIO CPU sensors run, otherwise why not.
     pub pawnio: Option<Result<(), String>>,
+    /// Laptop firmware sensors: `(maker and model, status)`; `None` on desktops and
+    /// unsupported laptops.
+    pub laptop: Option<(String, Availability)>,
 }
 
 pub struct Shared {

@@ -61,6 +61,7 @@ struct State {
     lhm: Lhm,
     emi: crate::emi::EnergyMeter,
     power: crate::power::PowerCollector,
+    laptop: crate::oem::LaptopSensors,
     etw: Option<FrameCapture>,
     etw_state: EtwState,
     etw_retry: f64,
@@ -113,6 +114,7 @@ fn run(shared: Arc<Shared>) {
         lhm: Lhm::new(),
         emi: crate::emi::EnergyMeter::new(),
         power: crate::power::PowerCollector::new(),
+        laptop: crate::oem::LaptopSensors::new(),
         etw,
         etw_state,
         etw_retry: t0 + 30.0,
@@ -359,6 +361,17 @@ fn sample(shared: &Shared, s: &mut State, t: f64, cfg: &crate::CollectorConfig) 
     // external providers win the label match in `providers::pick`.
     let cpu_dev = s.work.texts.get("cpu.name").cloned().unwrap_or_else(|| "CPU".into());
     s.emi.poll(&cpu_dev, &mut s.readings);
+    // Laptop firmware sensors (CPU/GPU temperature, fans) on supported gaming laptops.
+    s.laptop.poll(t, &cpu_dev, &mut s.readings);
+    for (metric, id) in [("fan.cpu.rpm", "hw.laptop.fan_cpu"), ("fan.gpu.rpm", "hw.laptop.fan_gpu")] {
+        match s.readings.iter().find(|r| r.id == id) {
+            Some(r) => {
+                let v = r.value;
+                s.work.set(metric, v, Unit::Rpm);
+            }
+            None => s.work.remove(metric),
+        }
+    }
     // Provider readings are addressable directly...
     s.work.values.retain(|k, _| !k.starts_with("hw."));
     for r in &s.readings {
@@ -502,6 +515,12 @@ fn sample(shared: &Shared, s: &mut State, t: f64, cfg: &crate::CollectorConfig) 
         s.gpu.describe(&mut sensors);
         s.system.describe(&mut sensors);
         s.power.describe(&mut sensors);
+        if s.laptop.applies() {
+            let src = format!("{} firmware", s.laptop.maker.name());
+            for (id, label, cat) in [("fan.cpu.rpm", "CPU fan", Category::Cpu), ("fan.gpu.rpm", "GPU fan", Category::Gpu)] {
+                sensors.push(SensorInfo::new(id, label, cat, &src, Unit::Rpm).availability(s.laptop.status.clone()));
+            }
+        }
         for r in &s.readings {
             sensors.push(providers::sensor_info(r));
         }
@@ -556,6 +575,10 @@ fn sample(shared: &Shared, s: &mut State, t: f64, cfg: &crate::CollectorConfig) 
         st.hwinfo = cfg.enable_hwinfo.then(|| s.hwinfo.status.clone());
         st.lhm = cfg.enable_lhm.then(|| s.lhm.status.clone());
         st.pawnio = Some(s.pawn_status.clone());
+        st.laptop = s
+            .laptop
+            .applies()
+            .then(|| (format!("{} {}", s.laptop.maker.name(), s.laptop.product), s.laptop.status.clone()));
     }
 
     // Publish. Frame metrics are owned by `frames_tick`; keep them.

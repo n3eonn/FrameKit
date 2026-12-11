@@ -412,6 +412,8 @@ pub const CATALOG: &[CatalogEntry] = &[
     m("cpu.clock", "CPU clock (average)", Category::Cpu, Unit::MHz),
     m("cpu.core*.clock", "Per-core clock", Category::Cpu, Unit::MHz),
     m("cpu.power", "CPU package power", Category::Cpu, Unit::Watts),
+    m("fan.cpu.rpm", "CPU fan (laptop)", Category::Cpu, Unit::Rpm),
+    m("fan.gpu.rpm", "GPU fan (laptop)", Category::Gpu, Unit::Rpm),
     m("ram.used", "RAM used", Category::Memory, Unit::Bytes),
     m("ram.avail", "RAM available", Category::Memory, Unit::Bytes),
     m("ram.total", "RAM capacity", Category::Memory, Unit::Bytes),

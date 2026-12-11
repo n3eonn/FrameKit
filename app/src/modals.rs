@@ -612,6 +612,16 @@ impl Editor {
                     e.settings.enable_lhm = on;
                     e.settings_changed(cx);
                 })).child(pill(lhm_t, lhm_c)))
+                .when_some(cs.laptop.clone(), |d, (model, a)| {
+                    let (text, color) = match &a {
+                        Availability::Available => ("reading CPU/GPU temperature and fans".to_string(), p.accent),
+                        Availability::NeedsElevation(m) | Availability::NeedsProvider(m) | Availability::Unsupported(m) => (m.clone(), p.warn),
+                        #[allow(unreachable_patterns)]
+                        _ => ("unavailable".to_string(), p.dim),
+                    };
+                    d.child(row("Laptop", p).child(div().text_size(px(11.)).text_color(p.muted).child(model)).child(pill("firmware", if matches!(a, Availability::Available) { p.accent } else { p.dim })))
+                        .child(div().text_size(px(10.)).text_color(color).child(text))
+                })
                 .child(div().text_size(px(10.)).text_color(p.dim).child("HWiNFO (Settings → Shared Memory Support) and LibreHardwareMonitor are optional extra sources, e.g. for GPU hotspot, GPU power in watts on AMD/Intel, fans and voltages. GPU temperature and clocks work without them on WDDM 2.4+ drivers.")),
         );
 
@@ -633,7 +643,7 @@ impl Editor {
                             .flex()
                             .flex_col()
                             .gap(px(6.))
-                            .child(div().text_size(px(11.)).text_color(p.muted).child("Windows has no API for CPU temperature or power. FrameKit reads the CPU's thermal and energy registers through PawnIO, the signed open-source driver LibreHardwareMonitor uses. Its modules only allow reading those registers."))
+                            .child(div().text_size(px(11.)).text_color(p.muted).child("Windows has no API for CPU temperature (CPU power comes from the Windows energy meter on Windows 11; supported gaming laptops also report temperature through their firmware). FrameKit reads the CPU's thermal and energy registers through PawnIO, the signed open-source driver LibreHardwareMonitor uses. Its modules only allow reading those registers."))
                             .child(
                                 hstack()
                                     .child(pill(if driver { "1. Driver installed" } else { "1. Driver missing" }, if driver { p.accent } else { p.warn }))
