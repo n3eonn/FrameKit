@@ -44,3 +44,31 @@ LibreHardwareMonitor provider retrying a WMI connection to a namespace that did 
 the whole system. The provider now connects only while a LibreHardwareMonitor process is running, and the
 stalls are gone (max frame 3.3 ms over 60 s). The overlay logs any frame slower than 50 ms to
 `%APPDATA%\FrameKit\framekit.log`, with a breakdown.
+
+## Round 2: many small changes
+
+An audit against common Windows performance practice found no single big problem, but several small
+sources of wasted work. Measured with `probe overlay 25 "" 60`, alternating old and new builds, five runs
+each (release, same machine): process CPU **2.1 % → 1.2 % of one core** (old 1.75–2.31, new 0.87–1.62);
+render time per frame is unchanged (about 0.8 ms). Run-to-run noise is large, so treat it as "roughly
+40 % less".
+
+- **Idle overlay loop.** When nothing needed drawing, the overlay thread woke every 2 ms (about 500 Hz) and
+  ran the full window-tracking pass each time. It now wakes at 50–125 Hz. This is most of the saving.
+- **Unchanged frames are not drawn.** If the display list equals the last one presented (steady fps, text-only
+  overlays), the Direct2D pass, `Present` and DWM composition are skipped.
+- **Background threads run below normal priority** (collector and overlay), so they never compete with the
+  game for a core. The ETW consumer thread keeps normal priority so it cannot lose buffers.
+- **Collector:** no telemetry write lock while no game is presenting; the 1 % / 0.1 % lows (a sort of the
+  whole 60 s window) refresh once a second instead of ten times a second; the settings struct is no longer
+  cloned on every 100 ms tick.
+- **Hidden editor:** the ticker slows from 10 Hz to 4 Hz, skips the simulation, compares the target name
+  without allocating, and gives its idle pages back to Windows after the window has been hidden for 5 s.
+- **Editor:** the sensor browser copies only the values it shows (not every sensor's history buffer); the undo
+  stack is a deque (no O(n) shift when it is full).
+- **Build:** release profile uses fat LTO with one codegen unit.
+
+Not changed on purpose (measured benefit too small or not testable without hardware): per-frame string keys
+in the text caches, SipHash maps, the PDH two-call buffer pattern, caching the PCI mutex handle (needs a
+PawnIO machine), the LibreHardwareMonitor sensor table (needs LibreHardwareMonitor), and `panic = "abort"`
+(it would turn a panic on a worker thread into a crash).

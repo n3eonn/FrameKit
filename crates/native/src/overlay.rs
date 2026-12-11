@@ -565,6 +565,7 @@ pub fn spawn(shared: Arc<Shared>) -> JoinHandle<()> {
     std::thread::Builder::new()
         .name("framekit-overlay".into())
         .spawn(move || {
+            crate::util::lower_thread_priority();
             if let Err(e) = run(&shared) {
                 crate::util::log(format!("overlay thread failed: {e}"));
                 let mut st = shared.status.write();
@@ -608,6 +609,8 @@ fn run(shared: &Shared) -> windows::core::Result<()> {
     let mut last_rev = u64::MAX;
     let mut last_rect = IRect::default();
     let mut last_render = f64::NEG_INFINITY;
+    // The last display list that reached the screen: an identical one is not drawn or presented again.
+    let mut last_dl: Option<DisplayList> = None;
     let mut last_topmost = f64::NEG_INFINITY;
     let mut render_times: Vec<f64> = Vec::with_capacity(128);
     let mut frames_count = 0u32;
@@ -752,6 +755,7 @@ fn run(shared: &Shared) -> windows::core::Result<()> {
                 shown = false;
             }
             // Hidden: no rendering, just keep tracking at a low rate.
+            last_dl = None;
             std::thread::sleep(Duration::from_millis(100));
             continue;
         };
@@ -811,7 +815,13 @@ fn run(shared: &Shared) -> windows::core::Result<()> {
                 dl.cmds.extend(framekit_core::capture::rec_badge(r.w as f32, dpi, elapsed));
             }
             let built = now();
-            let result = renderer.render(&dl, r.w as u32, r.h as u32);
+            // Many telemetry updates leave every visible value unchanged (a steady fps, a text-only
+            // overlay): skip the Direct2D pass, Present and the DWM composition for those.
+            let unchanged = !fresh_device && r == last_rect && last_dl.as_ref() == Some(&dl);
+            let result = if unchanged { Ok(true) } else { renderer.render(&dl, r.w as u32, r.h as u32) };
+            if !unchanged {
+                last_dl = Some(dl);
+            }
             let total = now() - started;
             if total > 0.05 && !fresh_device {
                 crate::util::log(format!(
@@ -828,13 +838,16 @@ fn run(shared: &Shared) -> windows::core::Result<()> {
                     crate::util::log(format!("overlay render failed: {e}"));
                     shared.status.write().error = Some(e.to_string());
                     renderer.dev = None;
+                    last_dl = None;
                     std::thread::sleep(Duration::from_millis(250));
                 }
             }
-            if !fresh_device {
+            if !fresh_device && !unchanged {
                 render_times.push((now() - started) * 1000.0);
             }
-            frames_count += 1;
+            if !unchanged {
+                frames_count += 1;
+            }
             last_render = t;
             last_seq = seq;
             last_rev = cfg.revision;
@@ -851,8 +864,10 @@ fn run(shared: &Shared) -> windows::core::Result<()> {
             frames_count = 0;
             stat_t = t;
         }
+        // Nothing to draw: wake at 50-125 Hz to notice new telemetry and keep tracking the window,
+        // not every 2 ms (that ran the whole tracking pass about 500 times a second beside the game).
         let next = last_render + frame_dt - now();
-        std::thread::sleep(Duration::from_secs_f64(next.clamp(0.002, frame_dt)));
+        std::thread::sleep(Duration::from_secs_f64(next.clamp(frame_dt.clamp(0.008, 0.020), frame_dt.max(0.020))));
     }
     unsafe {
         let _ = UnregisterHotKey(Some(hwnd), HOTKEY_ID);

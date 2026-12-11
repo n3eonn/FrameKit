@@ -47,7 +47,7 @@ pub enum DrawCmd {
     PopClip,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct DisplayList {
     pub cmds: Vec<DrawCmd>,
 }

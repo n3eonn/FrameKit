@@ -25,6 +25,9 @@ pub struct FrameStats {
 /// than the ETW delivery latency so values do not flicker.
 pub const STALE_SECS: f64 = 3.0;
 
+/// How often the sorted lows are recomputed.
+const LOWS_REFRESH_SECS: f64 = 1.0;
+
 pub struct FrameAnalyzer {
     frames: VecDeque<(f64, f32)>,
     cap: usize,
@@ -33,6 +36,10 @@ pub struct FrameAnalyzer {
     session_ms: f64,
     last_t: Option<f64>,
     scratch: Vec<f32>,
+    /// The 1 % / 0.1 % lows are a whole-window statistic that needs a sort: refreshed about once a
+    /// second, not on every 100 ms tick.
+    lows_at: f64,
+    lows: (Option<f64>, Option<f64>),
 }
 
 impl FrameAnalyzer {
@@ -45,6 +52,8 @@ impl FrameAnalyzer {
             session_ms: 0.0,
             last_t: None,
             scratch: Vec::new(),
+            lows_at: f64::NEG_INFINITY,
+            lows: (None, None),
         }
     }
 
@@ -53,6 +62,8 @@ impl FrameAnalyzer {
         self.session_frames = 0;
         self.session_ms = 0.0;
         self.last_t = None;
+        self.lows_at = f64::NEG_INFINITY;
+        self.lows = (None, None);
     }
 
     /// Records a present at time `t` (seconds). Returns the frametime in ms, if there was
@@ -102,21 +113,26 @@ impl FrameAnalyzer {
             s.avg_fps = Some(self.session_frames as f64 * 1000.0 / self.session_ms);
             s.avg_frametime = Some(self.session_ms / self.session_frames as f64);
         }
-        self.scratch.clear();
-        self.scratch.extend(self.frames.iter().map(|f| f.1));
-        let n = self.scratch.len();
+        let n = self.frames.len();
         s.frames_in_window = n;
-        if n >= 100 {
-            self.scratch.sort_unstable_by(|a, b| b.total_cmp(a));
-            let worst = |k: usize| -> f64 {
-                let k = k.max(1);
-                1000.0 / (self.scratch[..k].iter().map(|v| *v as f64).sum::<f64>() / k as f64)
-            };
-            s.low1 = Some(worst(n / 100));
-            if n >= 1000 {
-                s.low01 = Some(worst(n / 1000));
+        if now - self.lows_at >= LOWS_REFRESH_SECS || now < self.lows_at {
+            self.lows_at = now;
+            self.lows = (None, None);
+            if n >= 100 {
+                self.scratch.clear();
+                self.scratch.extend(self.frames.iter().map(|f| f.1));
+                self.scratch.sort_unstable_by(|a, b| b.total_cmp(a));
+                let worst = |k: usize| -> f64 {
+                    let k = k.max(1);
+                    1000.0 / (self.scratch[..k].iter().map(|v| *v as f64).sum::<f64>() / k as f64)
+                };
+                self.lows.0 = Some(worst(n / 100));
+                if n >= 1000 {
+                    self.lows.1 = Some(worst(n / 1000));
+                }
             }
         }
+        (s.low1, s.low01) = self.lows;
         s
     }
 }
@@ -124,6 +140,26 @@ impl FrameAnalyzer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lows_are_cached_for_a_second_then_refreshed() {
+        let mut a = FrameAnalyzer::new(30.0, 8192);
+        let mut t = 0.0;
+        for _ in 0..300 {
+            a.present(t);
+            t += 1.0 / 60.0;
+        }
+        let first = a.stats(t).low1.expect("lows with 300 frames");
+        // A burst of slow frames does not change the lows until the cache is a second old.
+        for _ in 0..30 {
+            t += 0.1;
+            a.present(t);
+        }
+        let soon = a.stats(t - 2.5).low1;
+        assert_eq!(soon, Some(first), "within the refresh period the cached value is returned");
+        let later = a.stats(t + 2.0).low1.expect("lows");
+        assert!(later < first, "after the period the slow frames show up ({later} < {first})");
+    }
 
     #[test]
     fn steady_60fps() {

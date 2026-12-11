@@ -997,11 +997,14 @@ impl Editor {
     fn sensors_body(&mut self, p: Pal, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let search = self.input("search_sensor", window, cx);
         let q = self.input_text("search_sensor", cx).to_lowercase();
-        let tel = self.shared.telemetry.read().clone();
+        // Copy only what the list shows: cloning the whole telemetry would copy every sensor's history buffer.
+        let (mut sensors, values, texts) = {
+            let t = self.shared.telemetry.read();
+            (t.sensors.clone(), t.values.clone(), t.texts.clone())
+        };
         let can_assign = self.selected().and_then(|n| n.widget()).and_then(|w| w.source()).is_some();
         let mut rows = div().flex().flex_col();
         let mut last = None;
-        let mut sensors = tel.sensors.clone();
         sensors.sort_by_key(|s| (category_order(s.category), s.device.clone().unwrap_or_default()));
         let total = sensors.len();
         let live = sensors.iter().filter(|s| s.availability.is_available()).count();
@@ -1024,9 +1027,9 @@ impl Editor {
                 last = Some(cat);
             }
             let value = if s.text {
-                tel.texts.get(&s.id).cloned().unwrap_or_else(|| "N/A".into())
+                texts.get(&s.id).cloned().unwrap_or_else(|| "N/A".into())
             } else {
-                let v = tel.values.get(&s.id).copied();
+                let v = values.get(&s.id).copied();
                 let f = framekit_core::format::format_value(v, s.unit, &Default::default());
                 format!("{}{}", f.number, f.unit)
             };

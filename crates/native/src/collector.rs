@@ -87,7 +87,10 @@ struct State {
 pub fn spawn(shared: Arc<Shared>) -> JoinHandle<()> {
     std::thread::Builder::new()
         .name("framekit-collector".into())
-        .spawn(move || run(shared))
+        .spawn(move || {
+            crate::util::lower_thread_priority();
+            run(shared)
+        })
         .expect("spawn collector")
 }
 
@@ -182,8 +185,9 @@ fn run(shared: Arc<Shared>) {
     while !shared.stopping() {
         let tick = now();
         frames_tick(&shared, &mut s, tick);
-        let cfg = shared.collector.read().clone();
-        if tick - s.last_sample >= cfg.interval_ms as f64 / 1000.0 - 0.01 {
+        let interval_ms = shared.collector.read().interval_ms;
+        if tick - s.last_sample >= interval_ms as f64 / 1000.0 - 0.01 {
+            let cfg = shared.collector.read().clone();
             s.last_sample = tick;
             let started = now();
             sample(&shared, &mut s, tick, &cfg);
@@ -266,6 +270,10 @@ fn frames_tick(shared: &Shared, s: &mut State, t: f64) {
         }
     }
     let st = s.analyzer.stats(t);
+    // Nothing presenting and nothing published: no telemetry write (it blocks the overlay's readers).
+    if frametimes.is_empty() && st.fps.is_none() && !shared.telemetry.read().values.contains_key("fps") {
+        return;
+    }
     if !frametimes.is_empty() {
         if let Some(rec) = shared.recording.lock().as_mut() {
             for &(pt, ft) in &frametimes {

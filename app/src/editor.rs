@@ -171,7 +171,7 @@ pub struct Editor {
     pub profiles: Vec<Profile>,
     pub active: usize,
     pub selection: Vec<NodeId>,
-    pub undo: Vec<Document>,
+    pub undo: std::collections::VecDeque<Document>,
     pub redo: Vec<Document>,
     pub dirty_profile: Option<Instant>,
     pub dirty_settings: bool,
@@ -185,6 +185,8 @@ pub struct Editor {
     pub autostart: bool,
     /// The window is hidden in the tray: logic keeps running, drawing and editor layout do not.
     pub hidden: bool,
+    hidden_since: Option<Instant>,
+    trimmed: bool,
     pub clipboard: Vec<(std::collections::HashMap<NodeId, Node>, NodeId)>,
 
     // Canvas
@@ -275,7 +277,7 @@ impl Editor {
             profiles,
             active,
             selection: Vec::new(),
-            undo: Vec::new(),
+            undo: std::collections::VecDeque::new(),
             redo: Vec::new(),
             dirty_profile: None,
             dirty_settings: false,
@@ -285,6 +287,8 @@ impl Editor {
             palette_scroll: ScrollHandle::new(),
             autostart: framekit_native::autostart::enabled(),
             hidden: false,
+            hidden_since: None,
+            trimmed: false,
             clipboard: Vec::new(),
             zoom: 0.5,
             pan: (40.0, 40.0),
@@ -438,9 +442,9 @@ impl Editor {
     }
 
     pub fn push_undo(&mut self, before: Document) {
-        self.undo.push(before);
+        self.undo.push_back(before);
         if self.undo.len() > MAX_UNDO {
-            self.undo.remove(0);
+            self.undo.pop_front();
         }
         self.redo.clear();
     }
@@ -455,7 +459,7 @@ impl Editor {
     }
 
     pub fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(prev) = self.undo.pop() {
+        if let Some(prev) = self.undo.pop_back() {
             let cur = std::mem::replace(self.doc_mut(), prev);
             self.redo.push(cur);
             self.after_change(cx);
@@ -466,7 +470,7 @@ impl Editor {
     pub fn redo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(next) = self.redo.pop() {
             let cur = std::mem::replace(self.doc_mut(), next);
-            self.undo.push(cur);
+            self.undo.push_back(cur);
             self.after_change(cx);
             self.sync_inputs(window, cx);
         }
@@ -1126,11 +1130,18 @@ impl Editor {
     fn start_ticker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
             let mut n = 0u64;
+            let mut ms = 100;
             loop {
-                cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
+                cx.background_executor().timer(std::time::Duration::from_millis(ms)).await;
                 n += 1;
-                if this.update_in(cx, |this, window, cx| this.tick(n, window, cx)).is_err() {
-                    break;
+                // Hidden in the tray the ticker only has to switch profiles and read hotkey presses:
+                // wake at 4 Hz instead of 10 Hz.
+                match this.update_in(cx, |this, window, cx| {
+                    this.tick(n, window, cx);
+                    this.hidden
+                }) {
+                    Ok(hidden) => ms = if hidden { 250 } else { 100 },
+                    Err(_) => break,
                 }
             }
         })
@@ -1166,6 +1177,7 @@ impl Editor {
     fn tick(&mut self, n: u64, window: &mut Window, cx: &mut Context<Self>) {
         let mut redraw = false;
         match self.data_mode {
+            DataMode::Simulated if self.hidden => {}
             DataMode::Simulated => {
                 self.sim.step(&mut self.sim_tel, 0.1);
                 redraw = true;
@@ -1182,9 +1194,24 @@ impl Editor {
             self.relayout();
         }
         // Profile auto-switching when the tracked game changes.
-        let exe = self.shared.status.read().target_exe.to_lowercase();
-        if self.auto_switch(exe, window, cx) {
-            redraw = true;
+        // Compare without allocating; only a real change builds the lower-case name.
+        let changed = !self.shared.status.read().target_exe.eq_ignore_ascii_case(&self.last_target_exe);
+        if changed {
+            let exe = self.shared.status.read().target_exe.to_lowercase();
+            if self.auto_switch(exe, window, cx) {
+                redraw = true;
+            }
+        }
+        // A window that stays hidden gives back its pages (they come back on demand).
+        if self.hidden {
+            let since = *self.hidden_since.get_or_insert_with(Instant::now);
+            if !self.trimmed && since.elapsed().as_secs() >= 5 {
+                self.trimmed = true;
+                framekit_native::util::trim_working_set();
+            }
+        } else {
+            self.hidden_since = None;
+            self.trimmed = false;
         }
         let presses = self.shared.hotkey_presses.load(std::sync::atomic::Ordering::Relaxed);
         if presses != self.last_hotkey_presses {
