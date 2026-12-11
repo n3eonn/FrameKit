@@ -144,7 +144,8 @@ pub fn log(msg: impl AsRef<str>) {
     let path = app_dir().join("framekit.log");
     let _ = std::fs::create_dir_all(app_dir());
     if std::fs::metadata(&path).map(|m| m.len() > 1_000_000).unwrap_or(false) {
-        let _ = std::fs::remove_file(&path);
+        // Keep the previous log: it holds the per-start hardware diagnostics a bug report needs.
+        let _ = std::fs::rename(&path, path.with_extension("log.old"));
     }
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let t = std::time::SystemTime::now()

@@ -367,6 +367,14 @@ fn err<E: std::fmt::Display>(ctx: &str) -> impl FnOnce(E) -> StoreError + '_ {
 }
 
 /// Writes atomically (temp file + rename) so a crash never leaves a truncated profile.
+/// Set when `settings.json` could not be parsed and was kept as `settings.json.bad`.
+static SETTINGS_RECOVERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// True once if a corrupt settings file was set aside (so the editor can tell the user).
+pub fn take_settings_recovered() -> bool {
+    SETTINGS_RECOVERED.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn write_atomic(path: &Path, data: &[u8]) -> Result<(), StoreError> {
     if let Some(p) = path.parent() {
         fs::create_dir_all(p).map_err(err("create directory"))?;
@@ -391,10 +399,19 @@ impl Store {
     }
 
     pub fn load_settings(&self) -> Settings {
-        let mut s: Settings = fs::read(self.dir.join("settings.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let path = self.dir.join("settings.json");
+        // Only a file that was read fine but does not parse is set aside: a locked or missing file is
+        // not corrupt, and renaming it could lose settings. Without this the next save would
+        // silently overwrite the unreadable file with defaults.
+        let mut s: Settings = match fs::read(&path) {
+            Ok(b) => serde_json::from_slice(&b).unwrap_or_else(|_| {
+                if fs::rename(&path, self.dir.join("settings.json.bad")).is_ok() {
+                    SETTINGS_RECOVERED.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                Settings::default()
+            }),
+            Err(_) => Settings::default(),
+        };
         s.sanitize();
         s
     }
@@ -490,6 +507,26 @@ mod tests {
         assert!(!on(100.0, 1050.0).is_reachable(&screens), "below the screen");
         assert!(!on(100.0, 100.0).is_reachable(&[]));
         assert!(!WindowState { w: 10.0, ..on(0.0, 0.0) }.is_reachable(&screens), "nonsense size");
+    }
+
+    #[test]
+    fn a_corrupt_settings_file_is_kept_aside_not_overwritten() {
+        let dir = tmp();
+        let store = Store::new(&dir);
+        fs::write(dir.join("settings.json"), b"{ not json").unwrap();
+        let s = store.load_settings();
+        assert_eq!(s.overlay_hz, Settings::default().overlay_hz);
+        assert_eq!(fs::read(dir.join("settings.json.bad")).unwrap(), b"{ not json");
+        assert!(
+            !dir.join("settings.json").exists(),
+            "the broken file is gone, so a save cannot clobber the only copy"
+        );
+        assert!(take_settings_recovered());
+        assert!(!take_settings_recovered(), "reported once");
+        // A missing file is simply a fresh install.
+        let fresh = Store::new(tmp());
+        fresh.load_settings();
+        assert!(!take_settings_recovered());
     }
 
     #[test]

@@ -183,6 +183,8 @@ pub struct Editor {
     pub palette_scroll: ScrollHandle,
     /// Whether FrameKit starts with Windows (read from the registry at start).
     pub autostart: bool,
+    /// The window is hidden in the tray: logic keeps running, drawing and editor layout do not.
+    pub hidden: bool,
     pub clipboard: Vec<(std::collections::HashMap<NodeId, Node>, NodeId)>,
 
     // Canvas
@@ -282,6 +284,7 @@ impl Editor {
             palette_query: String::new(),
             palette_scroll: ScrollHandle::new(),
             autostart: framekit_native::autostart::enabled(),
+            hidden: false,
             clipboard: Vec::new(),
             zoom: 0.5,
             pan: (40.0, 40.0),
@@ -330,6 +333,9 @@ impl Editor {
         };
         for p in problems {
             e.notify_error(format!("Skipped unreadable profile {p}"));
+        }
+        if framekit_core::profile::take_settings_recovered() {
+            e.notify_error("Your settings file was damaged. A copy is kept as settings.json.bad in the FrameKit data folder; defaults are in use.");
         }
         e.apply_settings_to_native();
         e.publish_doc();
@@ -391,31 +397,30 @@ impl Editor {
     // ------------------------------------------------------------- layout
 
     pub fn relayout(&mut self) {
-        let doc = self.profiles[self.active].document.clone();
+        // Borrow the document (no clone per telemetry update: the fields below are disjoint).
+        let doc = &self.profiles[self.active].document;
         let (w, h) = (doc.width, doc.height);
         let lay = match self.data_mode {
             DataMode::Live => {
                 let tel = self.shared.telemetry.read();
-                layout(&doc, w, h, &*tel, &mut self.exprs, &mut self.measurer)
+                layout(doc, w, h, &*tel, &mut self.exprs, &mut self.measurer)
             }
-            DataMode::Simulated => layout(&doc, w, h, &self.sim_tel, &mut self.exprs, &mut self.measurer),
+            DataMode::Simulated => layout(doc, w, h, &self.sim_tel, &mut self.exprs, &mut self.measurer),
         };
-        self.layout = lay;
-        // Load images referenced by the document (decoded once).
-        let mut paths: Vec<String> = doc
-            .nodes
-            .values()
-            .filter_map(|n| match n.widget() {
-                Some(framekit_core::model::Widget::Image { path, .. }) if !path.trim().is_empty() => Some(path.clone()),
-                _ => None,
-            })
-            .collect();
+        // Load images referenced by the document (decoded once; nothing is allocated when all are loaded).
+        for n in doc.nodes.values() {
+            if let Some(framekit_core::model::Widget::Image { path, .. }) = n.widget() {
+                if !path.trim().is_empty() && !self.images.contains_key(path) {
+                    self.images.insert(path.clone(), crate::paint::load_image(path));
+                }
+            }
+        }
         if let Some(r) = &doc.reference_image {
-            paths.push(r.clone());
+            if !self.images.contains_key(r) {
+                self.images.insert(r.clone(), crate::paint::load_image(r));
+            }
         }
-        for p in paths {
-            self.images.entry(p.clone()).or_insert_with(|| crate::paint::load_image(&p));
-        }
+        self.layout = lay;
     }
 
     // ------------------------------------------------------------- edits
@@ -987,6 +992,14 @@ impl Editor {
         }
     }
 
+    pub fn set_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
+        self.hidden = hidden;
+        if !hidden {
+            self.relayout();
+            cx.notify();
+        }
+    }
+
     pub fn set_autostart(&mut self, on: bool, cx: &mut Context<Self>) {
         match framekit_native::autostart::set_enabled(on, self.settings.run_as_admin) {
             Ok(note) => {
@@ -1124,6 +1137,32 @@ impl Editor {
         .detach();
     }
 
+    /// Switches to the profile assigned to the game that just got focus (or the default profile).
+    /// Runs from the ticker, so it works while the window is hidden in the tray. Returns whether
+    /// the target changed.
+    pub fn auto_switch(&mut self, exe: String, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if exe == self.last_target_exe {
+            return false;
+        }
+        self.last_target_exe = exe.clone();
+        if self.settings.auto_switch_profiles && !exe.is_empty() {
+            let found = self.profiles.iter().position(|p| p.games.iter().any(|g| g == &exe));
+            let fallback = self
+                .settings
+                .default_profile
+                .as_ref()
+                .and_then(|id| self.profiles.iter().position(|p| &p.id == id));
+            if let Some(i) = found.or(fallback) {
+                if i != self.active {
+                    let name = self.profiles[i].name.clone();
+                    self.switch_profile(i, window, cx);
+                    self.notify(format!("Switched to \"{name}\" for {exe}"));
+                }
+            }
+        }
+        true
+    }
+
     fn tick(&mut self, n: u64, window: &mut Window, cx: &mut Context<Self>) {
         let mut redraw = false;
         match self.data_mode {
@@ -1139,28 +1178,12 @@ impl Editor {
                 }
             }
         }
-        if redraw && self.drag.is_none() {
+        if redraw && self.drag.is_none() && !self.hidden {
             self.relayout();
         }
         // Profile auto-switching when the tracked game changes.
         let exe = self.shared.status.read().target_exe.to_lowercase();
-        if exe != self.last_target_exe {
-            self.last_target_exe = exe.clone();
-            if self.settings.auto_switch_profiles && !exe.is_empty() {
-                let found = self.profiles.iter().position(|p| p.games.iter().any(|g| g == &exe));
-                let fallback = self
-                    .settings
-                    .default_profile
-                    .as_ref()
-                    .and_then(|id| self.profiles.iter().position(|p| &p.id == id));
-                if let Some(i) = found.or(fallback) {
-                    if i != self.active {
-                        let name = self.profiles[i].name.clone();
-                        self.switch_profile(i, window, cx);
-                        self.notify(format!("Switched to \"{name}\" for {exe}"));
-                    }
-                }
-            }
+        if self.auto_switch(exe, window, cx) {
             redraw = true;
         }
         let presses = self.shared.hotkey_presses.load(std::sync::atomic::Ordering::Relaxed);
@@ -1195,7 +1218,7 @@ impl Editor {
             self.refresh_targets();
             redraw = true;
         }
-        if redraw {
+        if redraw && !self.hidden {
             cx.notify();
         }
     }

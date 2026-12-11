@@ -31,6 +31,8 @@ two rows above. Closing the editor window (it stays in the tray) removes the edi
   only reads snapshots.
 - The overlay redraws only when telemetry or the document changes. While hidden (game not focused,
   minimized, hotkey) it does not render and polls window state at 10 Hz.
+- The editor window is hidden (not destroyed) when FrameKit lives in the tray, so auto-switching and hotkeys
+  keep working; while hidden it skips layout and drawing. The per-update layout no longer clones the document.
 - Bounded buffers everywhere: 1200 samples per metric history, 4096 frametimes, a 60 s frame-statistics
   window. DirectWrite text formats and layouts, expressions, icons and decoded images are cached.
 - Graph series are bucketed to one point per pixel (keeping peaks) before drawing.

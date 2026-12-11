@@ -743,6 +743,41 @@ pub fn run(view: Entity<Editor>, dir: String, window: &mut Window, cx: &mut App)
             });
             wait(500).await;
 
+            // Tray mode: with the window hidden the editor keeps working (auto-switching profiles) and
+            // skips drawing; showing it again brings the layout back.
+            let orig = view.update_in(cx, |e, w, cx| {
+                let orig = e.active;
+                e.profiles.push(framekit_core::profile::Profile {
+                    name: "Tray test".into(),
+                    games: vec!["traytest.exe".into()],
+                    ..Default::default()
+                });
+                crate::set_window_visible(w, false);
+                e.set_hidden(true, cx);
+                e.auto_switch("traytest.exe".into(), w, cx);
+                orig
+            });
+            wait(600).await;
+            if let Ok(orig) = orig {
+                let state = view.update_in(cx, |e, w, _| (e.active, e.profiles.len(), e.hidden, crate::window_visible(w)));
+                if let Ok((active, n, hidden, visible)) = state {
+                    check!(!visible && hidden, "the window is really hidden (visible {visible}, hidden flag {hidden})");
+                    check!(
+                        active == n - 1 && active != orig,
+                        "auto-switch still works while the window is hidden (active {active} of {n})"
+                    );
+                }
+                let _ = view.update_in(cx, |e, w, cx| {
+                    crate::set_window_visible(w, true);
+                    e.set_hidden(false, cx);
+                    e.switch_profile(orig, w, cx);
+                    e.profiles.pop();
+                });
+                wait(300).await;
+                let shown = view.update_in(cx, |_, w, _| crate::window_visible(w));
+                check!(shown.unwrap_or(false), "the window shows again");
+            }
+
             // Clean up the test profile.
             let _ = view.update_in(cx, |e, w, cx| {
                 e.data_mode = DataMode::Live;

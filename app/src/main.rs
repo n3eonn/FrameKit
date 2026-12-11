@@ -158,14 +158,54 @@ impl AssetSource for Assets {
 #[derive(Default)]
 struct Windows {
     main: Option<(AnyWindowHandle, Entity<editor::Editor>)>,
+    /// A tray icon exists, so closing the window can hide it instead of ending the app.
+    tray: bool,
     selftest: Option<String>,
 }
 
 impl Global for Windows {}
 
-fn open_or_focus(shared: &Arc<Shared>, cx: &mut App) {
-    if let Some((handle, _)) = cx.global::<Windows>().main.clone() {
-        if handle.update(cx, |_, window, _| window.activate_window()).is_ok() {
+/// Shows or hides the native window without destroying it: the editor keeps running behind it
+/// (auto-switching profiles, the record hotkey, the overlay settings), which is why a "tray"
+/// start or a close to the tray hides the window and never drops the editor.
+pub(crate) fn set_window_visible(window: &Window, visible: bool) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE, SW_SHOW};
+    if let Ok(h) = HasWindowHandle::window_handle(window) {
+        if let RawWindowHandle::Win32(w) = h.as_raw() {
+            unsafe {
+                let _ = ShowWindow(HWND(w.hwnd.get() as *mut _), if visible { SW_SHOW } else { SW_HIDE });
+            }
+        }
+    }
+}
+
+/// Whether the native window is currently visible.
+pub(crate) fn window_visible(window: &Window) -> bool {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
+    match HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
+        Ok(RawWindowHandle::Win32(w)) => unsafe { IsWindowVisible(HWND(w.hwnd.get() as *mut _)).as_bool() },
+        _ => false,
+    }
+}
+
+/// Opens the editor window (or brings it forward). With `show` false the window is created hidden,
+/// which is how a tray start still gets a running editor.
+fn open_or_focus(shared: &Arc<Shared>, cx: &mut App, show: bool) {
+    if let Some((handle, view)) = cx.global::<Windows>().main.clone() {
+        let ok = handle
+            .update(cx, |_, window, cx| {
+                if show {
+                    set_window_visible(window, true);
+                    window.activate_window();
+                    view.update(cx, |e, cx| e.set_hidden(false, cx));
+                }
+            })
+            .is_ok();
+        if ok {
             return;
         }
     }
@@ -194,6 +234,8 @@ fn open_or_focus(shared: &Arc<Shared>, cx: &mut App) {
             ..Default::default()
         }),
         window_min_size: Some(size(px(980.), px(600.))),
+        show,
+        focus: show,
         app_id: Some("FrameKit".into()),
         ..Default::default()
     };
@@ -208,17 +250,29 @@ fn open_or_focus(shared: &Arc<Shared>, cx: &mut App) {
         }
         let v2 = view.clone();
         window.on_window_should_close(cx, move |w, cx| {
-            // Persist before the window goes away; the app keeps running in the tray.
-            v2.update(cx, |e, _| {
+            // Persist before the window goes away.
+            let to_tray = cx.global::<Windows>().tray;
+            let hide = v2.update(cx, |e, _| {
                 e.track_window(w);
                 e.flush_profile();
                 e.flush_settings();
+                to_tray && e.settings.minimize_to_tray
             });
+            if hide {
+                // The app keeps running in the tray: hide, do not destroy, so the editor logic goes on.
+                v2.update(cx, |e, _| e.hidden = true);
+                set_window_visible(w, false);
+                return false;
+            }
+            cx.quit();
             true
         });
         view
     }) {
-        Ok((handle, view)) => cx.global_mut::<Windows>().main = Some((handle, view)),
+        Ok((handle, view)) => {
+            view.update(cx, |e, _| e.hidden = !show);
+            cx.global_mut::<Windows>().main = Some((handle, view));
+        }
         Err(e) => util::log(format!("could not open window: {e}")),
     }
 }
@@ -357,6 +411,7 @@ fn main() {
         gpui_kit::init(cx);
         cx.set_global(Windows {
             main: None,
+            tray: false,
             selftest: selftest_dir.clone(),
         });
         let tray = match build_tray() {
@@ -366,18 +421,18 @@ fn main() {
                 None
             }
         };
+        cx.global_mut::<Windows>().tray = tray.is_some();
         if tray.is_some() && settings.minimize_to_tray {
             cx.set_quit_mode(QuitMode::Explicit);
         }
-        if !start_hidden || tray.is_none() {
-            open_or_focus(&app_shared, cx);
-        }
+        // Always create the editor; a tray start only keeps its window hidden.
+        open_or_focus(&app_shared, cx, !start_hidden || tray.is_none());
         let shared = app_shared.clone();
         cx.spawn(async move |cx: &mut AsyncApp| loop {
             cx.background_executor().timer(Duration::from_millis(150)).await;
             let quit = cx.update(|cx| {
                 while show_rx.try_recv().is_ok() {
-                    open_or_focus(&shared, cx);
+                    open_or_focus(&shared, cx, true);
                 }
                 let mut quit = false;
                 if let Some(t) = &tray {
@@ -389,12 +444,12 @@ fn main() {
                         }
                         | TrayIconEvent::DoubleClick { button: TrayButton::Left, .. } = ev
                         {
-                            open_or_focus(&shared, cx);
+                            open_or_focus(&shared, cx, true);
                         }
                     }
                     while let Ok(ev) = MenuEvent::receiver().try_recv() {
                         if ev.id == *t.open.id() {
-                            open_or_focus(&shared, cx);
+                            open_or_focus(&shared, cx, true);
                         } else if ev.id == *t.toggle.id() {
                             let store = framekit_core::profile::Store::new(util::app_dir());
                             let mut s = store.load_settings();

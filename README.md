@@ -101,6 +101,9 @@ in exact-fullscreen windows (e.g. Minecraft) need a windowed mode; see
 - **Overlay size**: *Auto* (new installs) draws the overlay in proportion to the game's height, so a layout
   designed at 1080p looks the same at 1440p or 4K; fixed sizes 75–150 % are available. Existing installs keep 100 %.
 - **Battery card** (laptops): charge, state, time left, power mode and CPU/GPU power in one smart widget.
+- **Tray mode that really runs**: starting in the tray or closing the window to the tray only hides it. Profile
+  auto-switching, the record hotkey and the overlay settings keep working, and a hidden window does no layout or
+  drawing. A damaged `settings.json` is kept as `settings.json.bad` instead of being overwritten.
 - **Start with Windows**: *Settings → Overlay → Login*. Starts in the tray, never shows a UAC prompt at login.
 - **Shortcuts**: F1 shows every keyboard shortcut; destructive actions (delete profile, reset settings) ask first.
 - **Sensor browser**: every sensor with its source API, device, live value, unit and availability
