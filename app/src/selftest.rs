@@ -435,6 +435,15 @@ pub fn run(view: Entity<Editor>, dir: String, window: &mut Window, cx: &mut App)
             wait(500).await;
             let _ = writeln!(log, "screenshot {}", shot(&dir, "05-metric-picker"));
             let _ = view.update_in(cx, |e, _, cx| {
+                e.popover = Some(Popover {
+                    kind: PopKind::OverlayStyle,
+                    at: point(px(300.), px(44.)),
+                });
+                cx.notify();
+            });
+            wait(500).await;
+            let _ = writeln!(log, "screenshot {}", shot(&dir, "05s-overlay-styles"));
+            let _ = view.update_in(cx, |e, _, cx| {
                 e.popover = None;
                 e.modal = Some(Modal::Sensors);
                 cx.notify();
@@ -482,6 +491,17 @@ pub fn run(view: Entity<Editor>, dir: String, window: &mut Window, cx: &mut App)
             });
             wait(400).await;
             let _ = writeln!(log, "screenshot {}", shot(&dir, "07t-shortcuts-graphite"));
+            // The real F1 key path (not just setting the modal).
+            let _ = view.update_in(cx, |e, _, cx| {
+                e.modal = None;
+                cx.notify();
+            });
+            let _ = cx.update(|w, cx| {
+                w.dispatch_keystroke(gpui_kit::Keystroke::parse("f1").unwrap(), cx);
+            });
+            wait(300).await;
+            let f1 = view.update_in(cx, |e, _, _| e.modal == Some(Modal::Shortcuts));
+            check!(f1.unwrap_or(false), "F1 opens the keyboard shortcuts");
             let back = view.update_in(cx, |e, _, cx| {
                 e.modal = None;
                 e.set_editor_theme(EditorTheme::Dark, cx);

@@ -11,6 +11,8 @@ pub const MONO: &str = "Cascadia Mono";
 
 #[derive(Clone, Copy)]
 pub struct Pal {
+    /// True for the Light theme (a few controls need an extra border there).
+    pub light: bool,
     pub bg: Hsla,
     pub panel: Hsla,
     pub raised: Hsla,
@@ -49,6 +51,7 @@ impl Pal {
         let (canvas, doc) = (hex(0x0A0B0D), hex(0x15171A));
         match theme {
             EditorTheme::Dark => Pal {
+                light: false,
                 bg: hex(0x0E0F11),
                 panel: hex(0x131417),
                 raised: hex(0x1A1C20),
@@ -68,6 +71,7 @@ impl Pal {
                 guide: hex(0xFF4FA3),
             },
             EditorTheme::Midnight => Pal {
+                light: false,
                 bg: hex(0x000000),
                 panel: hex(0x050506),
                 raised: hex(0x0E0F11),
@@ -87,6 +91,7 @@ impl Pal {
                 guide: hex(0xFF4FA3),
             },
             EditorTheme::Graphite => Pal {
+                light: false,
                 bg: hex(0x1E2024),
                 panel: hex(0x25282D),
                 raised: hex(0x2E3238),
@@ -110,6 +115,7 @@ impl Pal {
                 // and icons drawn in the accent use a darkened shade.
                 let deep = darken_for_light(accent);
                 Pal {
+                    light: true,
                     bg: hex(0xF4F5F7),
                     panel: hex(0xFFFFFF),
                     raised: hex(0xEDEFF2),

@@ -270,14 +270,24 @@ pub fn apply_style(doc: &mut Document, style: OverlayStyle) -> bool {
         palette: &s.series,
     };
     let before = doc.clone();
+    // Ancestors of the node being visited, with whether each has a visible background: the
+    // outermost visible box is the card, boxes inside a visible box are inner boxes.
+    let mut ancestors: Vec<(usize, bool)> = Vec::new();
     for (id, depth) in doc.walk() {
+        while ancestors.last().is_some_and(|(d, _)| *d >= depth) {
+            ancestors.pop();
+        }
+        let covered = ancestors.iter().any(|(_, bg)| *bg);
         let Some(n) = doc.node_mut(id) else { continue };
+        let mut visible = false;
         if let Some(bg) = n.style.background {
             // A box that was deliberately see-through stays see-through.
             if bg.a > 0 {
-                n.style.background = Some(if depth == 0 { s.card } else { s.inner });
+                visible = true;
+                n.style.background = Some(if covered { s.inner } else { s.card });
             }
         }
+        ancestors.push((depth, visible));
         if n.style.border.is_some() {
             n.style.border = Some(s.border);
         }
@@ -437,5 +447,70 @@ mod tests {
         };
         assert_ne!(s.map(crate::presets::ACCENT), s.map(crate::presets::BLUE));
         assert_eq!(s.map(crate::presets::ACCENT), s.map(crate::presets::ACCENT.with_alpha(0x40)));
+    }
+}
+
+#[cfg(test)]
+mod card_tests {
+    use super::*;
+    use crate::presets::LayoutPreset;
+
+    /// A box with a visible background and no ancestor that has one is a "card".
+    fn cards(doc: &Document) -> Vec<crate::model::NodeId> {
+        let mut stack: Vec<(usize, bool)> = Vec::new(); // (depth, has visible background)
+        let mut out = Vec::new();
+        for (id, depth) in doc.walk() {
+            while stack.last().is_some_and(|(d, _)| *d >= depth) {
+                stack.pop();
+            }
+            let covered = stack.iter().any(|(_, bg)| *bg);
+            let bg = doc.node(id).unwrap().style.background.is_some_and(|c| c.a > 0);
+            if bg && !covered {
+                out.push(id);
+            }
+            stack.push((depth, bg));
+        }
+        out
+    }
+
+    #[test]
+    fn outermost_boxes_with_a_background_get_the_card_color() {
+        for preset in LayoutPreset::ALL {
+            for style in OverlayStyle::ALL {
+                let mut doc = preset.build(1920.0, 1080.0);
+                let before = cards(&doc);
+                apply_style(&mut doc, style);
+                for id in before {
+                    assert_eq!(
+                        doc.node(id).unwrap().style.background,
+                        Some(style.colors().card),
+                        "{} on {}: node {id} lost its card color",
+                        style.label(),
+                        preset.label()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_visible_background_ends_up_as_card_or_inner() {
+        for preset in LayoutPreset::ALL {
+            for style in OverlayStyle::ALL {
+                let mut doc = preset.build(1920.0, 1080.0);
+                apply_style(&mut doc, style);
+                let s = style.colors();
+                for (id, _) in doc.walk() {
+                    if let Some(bg) = doc.node(id).unwrap().style.background {
+                        assert!(
+                            bg == s.card || bg == s.inner || bg.a == 0,
+                            "{} on {}: unexpected background {bg:?}",
+                            style.label(),
+                            preset.label()
+                        );
+                    }
+                }
+            }
+        }
     }
 }

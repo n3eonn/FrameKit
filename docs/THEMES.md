@@ -27,7 +27,7 @@ A style recolors by role, so any layout keeps its structure:
 - tracks and graph grid lines.
 
 It never changes layout, sizes, fonts (except Terminal), images, boxes you left transparent, or **threshold
-colors** (a "red above 80 °C" rule stays red). It is a single undo step: **Ctrl+Z** restores the profile
+colors** (a "red above 80 °C" rule stays red). On the light Paper style a pale threshold color (yellow) is hard to read, so adjust such rules by hand there. Styles also set the card opacity, so a more transparent card (Minimal layout) becomes the style's card. It is a single undo step: **Ctrl+Z** restores the profile
 exactly. Restyling an already styled profile, or switching between styles, is stable.
 
 ## Other quality-of-life

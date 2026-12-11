@@ -489,6 +489,55 @@ impl Editor {
         let frames = cs.frames.clone();
         let mut col = div().flex().flex_col();
 
+        // Appearance
+        col = col.child(
+            section("Appearance", p)
+                .child(row("Theme", p).child(segmented(
+                    "editor-theme",
+                    EditorTheme::ALL.into_iter().map(|t| (t, t.label().into())).collect(),
+                    &s.editor_theme,
+                    p,
+                    cx,
+                    |e, t, _, cx| e.set_editor_theme(t, cx),
+                )))
+                .child(
+                    row("Accent", p)
+                        .child(div().flex().gap(px(6.)).children(ACCENT_PRESETS.into_iter().map(|(name, hex)| {
+                            let c = Color::hex(hex);
+                            let active = s.accent.with_alpha(255) == c;
+                            div()
+                                .id(SharedString::from(format!("accent-{name}")))
+                                .size(px(20.))
+                                .rounded_full()
+                                .bg(hsla(c))
+                                .cursor_pointer()
+                                .border_2()
+                                .border_color(if active { p.text } else { gpui_kit::transparent_black() })
+                                .hover(|d| d.border_color(p.muted))
+                                .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(name).build(w, cx))
+                                .on_click(cx.listener(move |e, _: &ClickEvent, _, cx| {
+                                    e.settings.accent = c;
+                                    crate::theme::apply(e.settings.editor_theme, c, cx);
+                                    e.settings_changed(cx);
+                                }))
+                        })))
+                        .child(swatch("accent", Some(s.accent), p, cx, |e, at, _, cx| {
+                            e.popover = Some(Popover {
+                                kind: PopKind::Color(ColorField::Accent),
+                                at,
+                            });
+                            cx.notify();
+                        }))
+                        .child(div().text_size(px(11.)).font_family(MONO).text_color(p.muted).child(s.accent.to_hex())),
+                )
+                .child(
+                    div()
+                        .text_size(px(10.))
+                        .text_color(p.dim)
+                        .child("The editor theme only changes FrameKit's window. To restyle the overlay itself, use Overlay style in the profile menu."),
+                ),
+        );
+
         // Frame capture / permissions
         let (ftext, fcolor, fneeds) = match &frames {
             Some(Availability::Available) => ("Frame capture running (ETW)".to_string(), p.accent, false),
@@ -833,55 +882,6 @@ impl Editor {
                 .when(s.share_diagnostics, |d| {
                     d.child(hstack().child(button("diag-open", "View report…", p, false, cx, |e, _, cx| e.open_diagnostics(None, cx))))
                 }),
-        );
-
-        // Appearance
-        col = col.child(
-            section("Appearance", p)
-                .child(row("Theme", p).child(segmented(
-                    "editor-theme",
-                    EditorTheme::ALL.into_iter().map(|t| (t, t.label().into())).collect(),
-                    &s.editor_theme,
-                    p,
-                    cx,
-                    |e, t, _, cx| e.set_editor_theme(t, cx),
-                )))
-                .child(
-                    row("Accent", p)
-                        .child(div().flex().gap(px(6.)).children(ACCENT_PRESETS.into_iter().map(|(name, hex)| {
-                            let c = Color::hex(hex);
-                            let active = s.accent.with_alpha(255) == c;
-                            div()
-                                .id(SharedString::from(format!("accent-{name}")))
-                                .size(px(20.))
-                                .rounded_full()
-                                .bg(hsla(c))
-                                .cursor_pointer()
-                                .border_2()
-                                .border_color(if active { p.text } else { gpui_kit::transparent_black() })
-                                .hover(|d| d.border_color(p.muted))
-                                .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(name).build(w, cx))
-                                .on_click(cx.listener(move |e, _: &ClickEvent, _, cx| {
-                                    e.settings.accent = c;
-                                    crate::theme::apply(e.settings.editor_theme, c, cx);
-                                    e.settings_changed(cx);
-                                }))
-                        })))
-                        .child(swatch("accent", Some(s.accent), p, cx, |e, at, _, cx| {
-                            e.popover = Some(Popover {
-                                kind: PopKind::Color(ColorField::Accent),
-                                at,
-                            });
-                            cx.notify();
-                        }))
-                        .child(div().text_size(px(11.)).font_family(MONO).text_color(p.muted).child(s.accent.to_hex())),
-                )
-                .child(
-                    div()
-                        .text_size(px(10.))
-                        .text_color(p.dim)
-                        .child("The editor theme only changes FrameKit's window. To restyle the overlay itself, use Overlay style in the profile menu."),
-                ),
         );
 
         // App

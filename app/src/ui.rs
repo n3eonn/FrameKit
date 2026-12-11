@@ -100,7 +100,14 @@ pub fn segmented<T: Clone + PartialEq + 'static>(
                 .rounded(px(3.))
                 .text_size(px(11.))
                 .cursor_pointer()
-                .when(active, |d| d.bg(p.raised).text_color(p.text))
+                .when(active, |d| {
+                    if p.light {
+                        // raised and the strip are nearly the same gray in Light: use white with a border.
+                        d.bg(p.panel).border_1().border_color(p.border_strong).text_color(p.text)
+                    } else {
+                        d.bg(p.raised).text_color(p.text)
+                    }
+                })
                 .when(!active, |d| d.text_color(p.muted).hover(|s| s.text_color(p.text)))
                 .child(label)
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| f(this, v.clone(), window, cx)))
