@@ -107,15 +107,44 @@ impl Editor {
                         None => icon("activity", 14., p.accent).into_any_element(),
                     })
                     // Wordmark as in the logo: "Frame" in the text color, "Kit" in the accent.
-                    .child(
+                    .child({
+                        let ver = crate::update::version_label(crate::update::current_version());
+                        let (line, color) = match (&self.update, self.update_state) {
+                            (Some(r), _) => (format!("v{ver} · update {}", r.tag.trim_start_matches(['v', 'V'])), p.accent),
+                            (None, crate::editor::UpdState::Latest) => (format!("v{ver} · latest"), p.muted),
+                            (None, crate::editor::UpdState::Checking) => (format!("v{ver} · checking…"), p.dim),
+                            (None, crate::editor::UpdState::Failed) => (format!("v{ver} · check failed"), p.warn),
+                            (None, crate::editor::UpdState::Unchecked) => (format!("v{ver}"), p.dim),
+                        };
+                        let has_update = self.update.is_some();
                         div()
+                            .id("brand")
                             .flex()
-                            .text_size(sp(13.))
-                            .font_weight(FontWeight::BOLD)
-                            .italic()
-                            .child(div().text_color(p.text).child("Frame"))
-                            .child(div().text_color(p.accent).child("Kit")),
-                    ),
+                            .flex_col()
+                            .cursor_pointer()
+                            .child(
+                                div()
+                                    .flex()
+                                    .text_size(sp(13.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .italic()
+                                    .child(div().text_color(p.text).child("Frame"))
+                                    .child(div().text_color(p.accent).child("Kit")),
+                            )
+                            .child(div().text_size(sp(10.)).text_color(color).whitespace_nowrap().child(line))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |e, _: &MouseDownEvent, w, cx| {
+                                    cx.stop_propagation();
+                                    if has_update {
+                                        e.modal = Some(crate::editor::Modal::Update);
+                                        cx.notify();
+                                    } else {
+                                        e.check_for_update(true, w, cx);
+                                    }
+                                }),
+                            )
+                    }),
             )
             .child(div().w(sp(1.)).h(sp(20.)).bg(p.border))
             // Target

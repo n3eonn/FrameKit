@@ -238,6 +238,8 @@ pub struct Editor {
     pub elevated_task: bool,
     /// A newer release found by the update check.
     pub update: Option<crate::update::Release>,
+    /// Where the update check stands (shown under the logo).
+    pub update_state: UpdState,
     /// An update is being downloaded and installed.
     pub updating: bool,
     /// The hardware report shown in the Diagnostics dialog, and why it was suggested.
@@ -331,6 +333,7 @@ impl Editor {
             last_hotkey_presses: 0,
             elevated_task: framekit_native::elevation::task_exists(),
             update: None,
+            update_state: UpdState::Unchecked,
             updating: false,
             diag_report: None,
             diag_reason: None,
@@ -1262,4 +1265,13 @@ pub fn sanitize_file(s: &str) -> String {
     s.chars()
         .map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' { c } else { '_' })
         .collect()
+}
+
+/// Progress of the update check, for the version line under the logo.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum UpdState {
+    Unchecked,
+    Checking,
+    Latest,
+    Failed,
 }

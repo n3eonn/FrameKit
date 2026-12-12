@@ -1826,7 +1826,7 @@ dependencies = [
 
 [[package]]
 name = "framekit"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "embed-resource",
@@ -1845,7 +1845,7 @@ dependencies = [
 
 [[package]]
 name = "framekit-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -1853,7 +1853,7 @@ dependencies = [
 
 [[package]]
 name = "framekit-native"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "framekit-core",
@@ -1865,7 +1865,7 @@ dependencies = [
 
 [[package]]
 name = "framekit-setup"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "embed-resource",
  "windows 0.62.2",

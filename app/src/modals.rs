@@ -77,14 +77,14 @@ impl Editor {
 }
 
 impl Editor {
-    /// Checks GitHub for a newer release: a few seconds after start, then every 6 hours.
+    /// Checks GitHub for a newer release: one second after start, then every 6 hours.
     /// Debug builds and the self-test only check when asked.
     pub fn start_update_checks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if cfg!(debug_assertions) || std::env::args().any(|a| a == "--selftest") {
             return;
         }
         cx.spawn_in(window, async move |this, cx| {
-            let mut wait = std::time::Duration::from_secs(5);
+            let mut wait = std::time::Duration::from_secs(1);
             loop {
                 cx.background_executor().timer(wait).await;
                 wait = std::time::Duration::from_secs(6 * 3600);
@@ -94,6 +94,10 @@ impl Editor {
                 if !enabled {
                     continue;
                 }
+                let _ = this.update(cx, |e, cx| {
+                    e.update_state = crate::editor::UpdState::Checking;
+                    cx.notify();
+                });
                 let res = cx.background_executor().spawn(async { crate::update::latest(false) }).await;
                 if this.update(cx, |e, cx| e.update_checked(res, false, cx)).is_err() {
                     break;
@@ -104,10 +108,11 @@ impl Editor {
     }
 
     pub fn check_for_update(&mut self, manual: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.update_state = crate::editor::UpdState::Checking;
         if manual {
             self.notify("Checking for updates…");
-            cx.notify();
         }
+        cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let res = cx.background_executor().spawn(async move { crate::update::latest(manual) }).await;
             let _ = this.update(cx, |e, cx| e.update_checked(res, manual, cx));
@@ -116,6 +121,10 @@ impl Editor {
     }
 
     fn update_checked(&mut self, res: Result<crate::update::Release, String>, manual: bool, cx: &mut Context<Self>) {
+        self.update_state = match &res {
+            Ok(_) => crate::editor::UpdState::Latest,
+            Err(_) => crate::editor::UpdState::Failed,
+        };
         match res {
             Ok(r) if crate::update::is_newer(&r) => {
                 let ask = manual || (self.settings.skipped_update.as_deref() != Some(r.tag.as_str()) && !crate::update::dismissed(&r.tag));
